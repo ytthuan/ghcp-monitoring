@@ -221,10 +221,31 @@ deployment inherits every caveat in
 - Keep `COPILOT_OTEL_CAPTURE_CONTENT=false`. Per-developer attribution is about
   *who/which machine*, not prompt or code content.
 
-> **Note.** The dashboard does not yet ship a built-in per-developer
-> filter/panel — that is out of scope for now. The attribution is available
-> today via these resource attributes in `otel_traces.ResourceAttributes`,
-> queryable as shown above.
+### In the dashboard
+
+The dashboard now surfaces attribution directly, so you no longer have to query
+ClickHouse by hand:
+
+- A **/developers** panel renders a per-developer rollup — developer,
+  distinct-machines count (distinct `host.name`), calls, and input/output
+  tokens. Machine is a per-developer **column**, not a separate filter.
+- A **global "Developer" filter** in the FilterBar slices every
+  projection-backed panel by `enduser.id` — a comma-separated list, like the
+  existing model and agent filters.
+
+Telemetry emitted without `COPILOT_DEV_ID` (including all history from before you
+wired up attribution) is grouped as **(unattributed)** in the panel. The
+`(unattributed)` bucket is not drill-downable.
+
+The machine column reflects whatever `host.name` the client set — recall that
+without client-side attributes it falls back to the collector container's
+hostname (see the "Why it is not automatic" note above).
+
+> **Privacy caveat (PII).** The Developer filter writes the selected
+> `enduser.id` into the dashboard URL — so it lands in browser history and any
+> shared link — and CSV exports include developer ids in clear. Treat the
+> developer identity as **PII**: only use it on the trusted, consented team
+> deployment described above.
 
 ## Persistence
 

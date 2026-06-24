@@ -103,6 +103,11 @@ export function buildProjectionWhere(
     params.agents = filters.agents;
   }
 
+  if (filters.developers.length > 0) {
+    clauses.push("developer IN {developers:Array(String)}");
+    params.developers = filters.developers;
+  }
+
   return {
     where: clauses.length ? `WHERE ${clauses.join(" AND ")}` : "",
     params,

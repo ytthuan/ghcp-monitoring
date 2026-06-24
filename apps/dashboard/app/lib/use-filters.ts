@@ -18,6 +18,7 @@ export function useFilters(): {
     to: search.to,
     models: search.models ?? [],
     agents: search.agents ?? [],
+    developers: search.developers ?? [],
     granularity: search.granularity ?? config.defaultGranularity ?? "1h",
   };
 

@@ -70,7 +70,9 @@ function projectionSelect(where = ""): string {
       -- GitHub premium-request billing cost (AI Credits). May be absent on
       -- some spans, so keep a presence flag to report coverage honestly.
       toFloat64OrZero(SpanAttributes['github.copilot.cost']) AS copilot_cost,
-      toUInt8(SpanAttributes['github.copilot.cost'] != '') AS copilot_cost_present
+      toUInt8(SpanAttributes['github.copilot.cost'] != '') AS copilot_cost_present,
+      ResourceAttributes['enduser.id'] AS developer,
+      ResourceAttributes['host.name'] AS machine
     FROM ${RAW_TRACES_TABLE}
     ${where}
   `;
@@ -121,7 +123,9 @@ async function createProjectionTable(): Promise<void> {
       ttft_ms Nullable(Float64),
       first_chunk_ms Nullable(Float64),
       copilot_cost Float64,
-      copilot_cost_present UInt8
+      copilot_cost_present UInt8,
+      developer String,
+      machine String
     )
     ENGINE = MergeTree
     PARTITION BY toYYYYMM(timestamp)
@@ -195,14 +199,17 @@ export async function ensureSpanProjection(): Promise<void> {
   if (ensureInFlight) return ensureInFlight;
 
   ensureInFlight = (async () => {
-    // Schema migration: if the projection predates the copilot_cost column,
-    // rebuild it from scratch. otel_traces is the complete source (same 90d
-    // TTL + identical min timestamp), so the drop+rebuild loses no data and
-    // backfills copilot_cost for every historical row. Dropping the MV and
-    // table together avoids a stale MV definition.
+    // Schema migration: if the projection predates the copilot_cost or the
+    // developer/machine columns, rebuild it from scratch. otel_traces is the
+    // complete source (same 90d TTL + identical min timestamp), so the
+    // drop+rebuild loses no data and backfills the new columns for every
+    // historical row losslessly — pre-wiring rows simply get empty
+    // developer/machine (correct, they were never attributed). Dropping the MV
+    // and table together avoids a stale MV definition.
     if (
       (await tableExists(DASHBOARD_SPANS_TABLE)) &&
-      !(await columnExists(DASHBOARD_SPANS_TABLE, "copilot_cost"))
+      (!(await columnExists(DASHBOARD_SPANS_TABLE, "copilot_cost")) ||
+        !(await columnExists(DASHBOARD_SPANS_TABLE, "developer")))
     ) {
       await command(`DROP VIEW IF EXISTS ${DASHBOARD_SPANS_MV}`);
       await command(`DROP TABLE IF EXISTS ${DASHBOARD_SPANS_TABLE}`);

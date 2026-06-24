@@ -12,6 +12,7 @@ export const FiltersSchema = z.object({
   to: z.string().optional(),
   models: z.array(z.string()).default([]),
   agents: z.array(z.string()).default([]),
+  developers: z.array(z.string()).default([]),
   granularity: Granularity.default("1h"),
 });
 export type Filters = z.infer<typeof FiltersSchema>;
@@ -66,6 +67,15 @@ export const AgentRow = z.object({
   calls: z.number(),
 });
 export type AgentRow = z.infer<typeof AgentRow>;
+
+export const DeveloperRow = z.object({
+  developer: z.string(),
+  machines: z.number(),
+  calls: z.number(),
+  input: z.number(),
+  output: z.number(),
+});
+export type DeveloperRow = z.infer<typeof DeveloperRow>;
 
 export const CallRow = z.object({
   trace_id: z.string(),

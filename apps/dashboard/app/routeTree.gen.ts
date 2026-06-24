@@ -17,6 +17,7 @@ import { Route as LogsRouteImport } from './routes/logs'
 import { Route as LatencyRouteImport } from './routes/latency'
 import { Route as HeatmapRouteImport } from './routes/heatmap'
 import { Route as FinishRouteImport } from './routes/finish'
+import { Route as DevelopersRouteImport } from './routes/developers'
 import { Route as CallsRouteImport } from './routes/calls'
 import { Route as CacheRouteImport } from './routes/cache'
 import { Route as AgentsRouteImport } from './routes/agents'
@@ -65,6 +66,11 @@ const HeatmapRoute = HeatmapRouteImport.update({
 const FinishRoute = FinishRouteImport.update({
   id: '/finish',
   path: '/finish',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const DevelopersRoute = DevelopersRouteImport.update({
+  id: '/developers',
+  path: '/developers',
   getParentRoute: () => rootRouteImport,
 } as any)
 const CallsRoute = CallsRouteImport.update({
@@ -118,6 +124,7 @@ export interface FileRoutesByFullPath {
   '/agents': typeof AgentsRoute
   '/cache': typeof CacheRoute
   '/calls': typeof CallsRoute
+  '/developers': typeof DevelopersRoute
   '/finish': typeof FinishRoute
   '/heatmap': typeof HeatmapRoute
   '/latency': typeof LatencyRoute
@@ -137,6 +144,7 @@ export interface FileRoutesByTo {
   '/agents': typeof AgentsRoute
   '/cache': typeof CacheRoute
   '/calls': typeof CallsRoute
+  '/developers': typeof DevelopersRoute
   '/finish': typeof FinishRoute
   '/heatmap': typeof HeatmapRoute
   '/latency': typeof LatencyRoute
@@ -157,6 +165,7 @@ export interface FileRoutesById {
   '/agents': typeof AgentsRoute
   '/cache': typeof CacheRoute
   '/calls': typeof CallsRoute
+  '/developers': typeof DevelopersRoute
   '/finish': typeof FinishRoute
   '/heatmap': typeof HeatmapRoute
   '/latency': typeof LatencyRoute
@@ -178,6 +187,7 @@ export interface FileRouteTypes {
     | '/agents'
     | '/cache'
     | '/calls'
+    | '/developers'
     | '/finish'
     | '/heatmap'
     | '/latency'
@@ -197,6 +207,7 @@ export interface FileRouteTypes {
     | '/agents'
     | '/cache'
     | '/calls'
+    | '/developers'
     | '/finish'
     | '/heatmap'
     | '/latency'
@@ -216,6 +227,7 @@ export interface FileRouteTypes {
     | '/agents'
     | '/cache'
     | '/calls'
+    | '/developers'
     | '/finish'
     | '/heatmap'
     | '/latency'
@@ -236,6 +248,7 @@ export interface RootRouteChildren {
   AgentsRoute: typeof AgentsRoute
   CacheRoute: typeof CacheRoute
   CallsRoute: typeof CallsRoute
+  DevelopersRoute: typeof DevelopersRoute
   FinishRoute: typeof FinishRoute
   HeatmapRoute: typeof HeatmapRoute
   LatencyRoute: typeof LatencyRoute
@@ -309,6 +322,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof FinishRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/developers': {
+      id: '/developers'
+      path: '/developers'
+      fullPath: '/developers'
+      preLoaderRoute: typeof DevelopersRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/calls': {
       id: '/calls'
       path: '/calls'
@@ -380,6 +400,7 @@ const rootRouteChildren: RootRouteChildren = {
   AgentsRoute: AgentsRoute,
   CacheRoute: CacheRoute,
   CallsRoute: CallsRoute,
+  DevelopersRoute: DevelopersRoute,
   FinishRoute: FinishRoute,
   HeatmapRoute: HeatmapRoute,
   LatencyRoute: LatencyRoute,

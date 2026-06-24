@@ -5,6 +5,7 @@ const ROUTES = [
   { path: "/trends", name: "Trends" },
   { path: "/models", name: "Models" },
   { path: "/agents", name: "Agents" },
+  { path: "/developers", name: "Developers" },
   { path: "/calls", name: "Calls" },
   { path: "/sessions", name: "Sessions" },
   { path: "/cache", name: "Cache" },

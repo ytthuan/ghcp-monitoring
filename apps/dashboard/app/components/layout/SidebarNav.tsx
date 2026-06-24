@@ -14,6 +14,7 @@ import {
   ListChecks,
   MessageSquare,
   Network,
+  Users,
   Wrench,
 } from "lucide-react";
 import { cn } from "~/lib/utils";
@@ -47,6 +48,7 @@ export const GROUPS: NavGroup[] = [
     items: [
       { to: "/models", label: "Models", icon: Boxes },
       { to: "/agents", label: "Agents", icon: Bot },
+      { to: "/developers", label: "Developers", icon: Users },
       { to: "/calls", label: "Calls", icon: ListChecks },
       { to: "/traces", label: "Traces", icon: Network },
       { to: "/sessions", label: "Sessions", icon: MessageSquare },

@@ -451,6 +451,16 @@ export function FilterBar() {
       />,
     );
   }
+  for (const d of filters.developers) {
+    chips.push(
+      <FilterChip
+        key={`developer:${d}`}
+        testId={`filter-chip-developer-${d}`}
+        label={`developer: ${d}`}
+        onClear={() => setFilters({ developers: filters.developers.filter((x) => x !== d) })}
+      />,
+    );
+  }
 
   return (
     <div
@@ -468,12 +478,12 @@ export function FilterBar() {
         data-testid="filter-mobile-toggle"
       >
         <span>Filters</span>
-        {(filters.range !== "7d" || filters.models.length > 0 || filters.agents.length > 0) && (
+        {(filters.range !== "7d" || filters.models.length > 0 || filters.agents.length > 0 || filters.developers.length > 0) && (
           <span
             data-testid="filter-active-count"
             className="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-primary px-1.5 text-[11px] font-medium text-primary-foreground"
           >
-            {[filters.range !== "7d" ? 1 : 0, filters.models.length, filters.agents.length].reduce((a, b) => a + b, 0)}
+            {[filters.range !== "7d" ? 1 : 0, filters.models.length, filters.agents.length, filters.developers.length].reduce((a, b) => a + b, 0)}
           </span>
         )}
         <ChevronDown
@@ -578,6 +588,13 @@ export function FilterBar() {
           onChange={(next) => setFilters({ agents: next })}
           placeholder="agent filter (comma-separated)"
           ariaLabel="agent filter"
+        />
+
+        <DebouncedListInput
+          value={filters.developers}
+          onChange={(next) => setFilters({ developers: next })}
+          placeholder="developer filter (comma-separated)"
+          ariaLabel="developer filter"
         />
 
         <div className="ml-auto flex items-center gap-2">
