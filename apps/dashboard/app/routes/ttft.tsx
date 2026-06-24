@@ -49,7 +49,7 @@ function TtftPage() {
       <EmptyState
         icon={Timer}
         title="No TTFT samples in this range"
-        description="Copilot may not be emitting the gen_ai.server.time_to_first_token histogram. Enable it in the collector or widen the time range."
+        description="No chat spans in this range carry the copilot_chat.time_to_first_token attribute. Widen the time range or confirm Copilot CLI telemetry is flowing."
       />
     );
   }

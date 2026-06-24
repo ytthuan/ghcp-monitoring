@@ -1,80 +1,63 @@
-import { query } from "../clickhouse";
-import { normalizeModelExpr } from "../filters";
+import { buildProjectionWhere, normalizeModelExpr } from "../filters";
 import type { Filters, LatencyRow } from "../../lib/types";
+import {
+  CHAT_SPAN_SQL,
+  DASHBOARD_SPANS_TABLE,
+  queryDashboardSpans,
+} from "./span_projection";
 
-const RANGE_TO_SECONDS: Record<string, number> = {
-  "1h": 3_600,
-  "6h": 21_600,
-  "24h": 86_400,
-  "7d": 604_800,
-  "30d": 2_592_000,
-};
+interface TtftRow {
+  model: string;
+  count: number | string;
+  p50_ms: number | string | null;
+  p90_ms: number | string | null;
+  p99_ms: number | string | null;
+}
 
 /**
- * TTFT quantiles, derived from the `gen_ai.server.time_to_first_token`
- * histogram metric. Returns an empty array if the metric isn't being emitted —
- * the route renders an EmptyState explaining how to enable it.
+ * Per-model TTFT quantiles for the `/ttft` detail page, derived from the exact
+ * `copilot_chat.time_to_first_token` span attribute (projected as `ttft_ms`).
+ *
+ * This is the same signal the overview tile reads, so the two surfaces stay
+ * consistent. We deliberately do NOT use the `copilot_chat.time_to_first_token`
+ * histogram metric: it is cumulative (awkward to window) and its coarse buckets
+ * (first bucket spans 0–5 s) give far less accurate quantiles than the exact
+ * per-call attribute, with no extra coverage when traces aren't sampled.
+ *
+ * Returns an empty array when no chat span in range carries the attribute — the
+ * route renders an EmptyState.
  */
 export async function getTtftByModel(filters: Filters): Promise<LatencyRow[]> {
-  const seconds = RANGE_TO_SECONDS[filters.range] ?? 86_400;
-  // Histograms in the OTel ClickHouse exporter store quantile samples in
-  // separate columns when configured, but the safe path is to compute from
-  // Sum/Count and BucketCounts/ExplicitBounds. We approximate quantiles by
-  // walking the bucket counts.
+  const { where, params } = buildProjectionWhere(filters);
+  const whereAnd = where ? "AND" : "WHERE";
+  const modelExpr = normalizeModelExpr(
+    "coalesce(nullIf(response_model, ''), nullIf(request_model, ''), 'unknown')",
+  );
   const sql = `
     SELECT
-      ${normalizeModelExpr("Attributes['gen_ai.response.model']")} AS model,
-      sum(Sum) / nullIf(sum(Count), 0)    AS mean,
-      sum(Count)                          AS count,
-      groupArrayArray(BucketCounts)       AS buckets,
-      any(ExplicitBounds)                 AS bounds
-    FROM otel_metrics_histogram
-    WHERE MetricName = 'gen_ai.server.time_to_first_token'
-      AND TimeUnix >= now() - INTERVAL {seconds:UInt32} SECOND
-      ${filters.models.length > 0 ? `AND ${normalizeModelExpr("Attributes['gen_ai.response.model']")} IN {models:Array(String)}` : ""}
+      ${modelExpr}             AS model,
+      toUInt64(count())        AS count,
+      quantile(0.50)(ttft_ms)  AS p50_ms,
+      quantile(0.90)(ttft_ms)  AS p90_ms,
+      quantile(0.99)(ttft_ms)  AS p99_ms
+    FROM ${DASHBOARD_SPANS_TABLE}
+    ${where}
+      ${whereAnd} ${CHAT_SPAN_SQL}
+      AND ttft_ms IS NOT NULL
     GROUP BY model
     ORDER BY count DESC
     LIMIT 25
   `;
-  let rows: Array<{
-    model: string;
-    mean: number;
-    count: number;
-    buckets: number[];
-    bounds: number[];
-  }>;
   try {
-    rows = await query<{
-      model: string;
-      mean: number;
-      count: number;
-      buckets: number[];
-      bounds: number[];
-    }>(sql, { seconds, models: filters.models });
+    const rows = await queryDashboardSpans<TtftRow>(sql, params);
+    return rows.map((r) => ({
+      model: r.model || "unknown",
+      p50_ms: Number(r.p50_ms ?? 0),
+      p90_ms: Number(r.p90_ms ?? 0),
+      p99_ms: Number(r.p99_ms ?? 0),
+      count: Number(r.count ?? 0),
+    }));
   } catch {
     return [];
   }
-
-  return rows.map((r) => {
-    const total = Number(r.count ?? 0);
-    const bounds = r.bounds ?? [];
-    const buckets = r.buckets ?? [];
-    const q = (p: number): number => {
-      if (total === 0 || bounds.length === 0) return 0;
-      const target = p * total;
-      let cum = 0;
-      for (let i = 0; i < bounds.length; i += 1) {
-        cum += Number(buckets[i] ?? 0);
-        if (cum >= target) return Number(bounds[i] ?? 0) * 1000;
-      }
-      return Number(bounds[bounds.length - 1] ?? 0) * 1000;
-    };
-    return {
-      model: r.model || "unknown",
-      p50_ms: q(0.5),
-      p90_ms: q(0.9),
-      p99_ms: q(0.99),
-      count: total,
-    };
-  });
 }

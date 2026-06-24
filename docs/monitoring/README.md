@@ -59,9 +59,9 @@ The dashboard's panel surface in detail:
 | `/agents` | By Agent | `gen_ai.agent.name` + `agent.id`, token + call count |
 | `/calls` | Per-call table | Sortable/filterable rows: ts, model, in, out, cache_r, cache_c, latency_ms, ttft_ms, agent, conv, finish, est. $ |
 | `/sessions`, `/sessions/$id` | Sessions | List of `copilot_chat.chat_session_id` rollups; detail page shows turn-by-turn timeline |
-| `/cache` | Cache efficiency | Cache hit ratio (`cache_read / (cache_read + input)`) and savings $ |
+| `/cache` | Cache efficiency | Cache hit ratio (`cache_read / input`, since `input` already includes cache-read tokens) and savings $ |
 | `/latency` | Latency | Duration histogram per model, p50/p90/p99 lines + raw scatter |
-| `/ttft` | Time-to-first-token | Per-model TTFT distribution (`gen_ai.server.time_to_first_token`) |
+| `/ttft` | Time-to-first-token | Per-model TTFT distribution (exact `copilot_chat.time_to_first_token` span attribute) |
 | `/tools` | Tool calls | `gen_ai.tool.name` frequency, duration, failure rate |
 | `/heatmap` | Hourly heatmap | Day-of-week × hour-of-day, color **and** numeric label per cell (WCAG-friendly) |
 | `/finish` | Finish reasons | Donut + over-time stacked area (stop / length / tool_calls / content_filter) |
@@ -117,6 +117,114 @@ terminal CLI path supports OTLP HTTP, not a gRPC-only backend.
 > the Copilot CLI requires **HTTP on `4318`**. The collector listens on both,
 > so you can mix them. Re-run the terminal setup helper after every shell
 > restart - `.env` does not affect already-open shells.
+
+## Differentiating developers and machines (shared deployments)
+
+By default this stack is **single-developer / local-first**: one person, one
+machine, the loopback-only deployment from ADR-0004. In that model you never
+need to ask "whose telemetry is this?" — it is all yours.
+
+Per-developer and per-machine attribution only matters in a **shared
+deployment**: many developers point their Copilot clients at **one** collector
+and dashboard — the opt-in LAN-bind scenario in
+[ADR-0004](../adr/0004-dashboard-exposure.md). There, the stack does **not**
+distinguish whose telemetry is whose out of the box.
+
+> **Why it is not automatic.** Every machine's setup script exports the
+> identical `OTEL_SERVICE_NAME=github-copilot`, so the service name cannot tell
+> developers apart. And `host.name` is produced by the collector's
+> `resourcedetection` processor, which runs **inside the collector container** —
+> so without client-side attributes it resolves to the **collector container's**
+> hostname, identical for everyone, **not** the developer's machine.
+
+### The mechanism
+
+The fix is client-side `OTEL_RESOURCE_ATTRIBUTES`. The Copilot client honors
+this standard OpenTelemetry variable (see the "Environment Variables" and
+"Resource Attributes" sections of the
+[upstream monitoring guide](https://github.com/microsoft/vscode-copilot-chat/blob/main/docs/monitoring/agent_monitoring.md))
+and stamps each `key=value` pair on every trace, metric, and event it emits.
+Our collector preserves these — `resourcedetection` runs with `override: false`
+and the scrub processor only deletes span attributes — so they land in
+ClickHouse `otel_traces.ResourceAttributes`.
+
+### Convention
+
+| Resource attribute | Source (set by setup scripts) | Required | Notes |
+|---|---|---|---|
+| `host.name` | auto-derived from the OS hostname | always (auto) | answers "different machine"; preserved because resourcedetection uses `override: false` |
+| `enduser.id` | `COPILOT_DEV_ID` env var (Bash) / `-DevId` param (PowerShell) | recommended | developer identity, e.g. GitHub handle or email |
+| `team.id` | `COPILOT_DEV_TEAM` env var / `-DevTeam` param | optional | team/squad; mirrors the upstream guide's `team.id` example |
+
+### How to set it
+
+**Via the helper scripts** (recommended) — the scripts derive `host.name` and
+fold in the developer/team values you pass:
+
+```bash
+COPILOT_DEV_ID=alice COPILOT_DEV_TEAM=platform source scripts/setup-terminal.sh
+```
+
+```powershell
+.\scripts\setup-terminal.ps1 -DevId alice -DevTeam platform
+```
+
+You can also put `COPILOT_DEV_ID` / `COPILOT_DEV_TEAM` in `.env` for reference,
+but remember `.env` does **not** configure already-open shells — you still re-run
+the helper in each shell that launches Copilot.
+
+**Manual / raw** — set the resource-attribute variable yourself:
+
+```bash
+export OTEL_RESOURCE_ATTRIBUTES="host.name=alices-mac,enduser.id=alice,team.id=platform"
+```
+
+VS Code Copilot Chat uses the same `OTEL_RESOURCE_ATTRIBUTES` environment
+variable; export it in the environment that launches VS Code.
+
+> **Value constraint.** `OTEL_RESOURCE_ATTRIBUTES` is a comma-separated list of
+> `key=value` pairs, so values **cannot contain spaces, commas, or semicolons**
+> (percent-encode them if you must). The helper scripts warn and skip a
+> malformed value rather than emit a broken resource set.
+
+### Verify the attribution in ClickHouse
+
+After a few requests from each developer, confirm the breakdown by developer and
+machine over the last 24h:
+
+```bash
+docker compose exec -T clickhouse sh -c \
+  'clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --database "$CLICKHOUSE_DB" --query "
+    SELECT
+      ResourceAttributes['"'"'enduser.id'"'"'] AS developer,
+      ResourceAttributes['"'"'host.name'"'"'] AS machine,
+      count() AS spans
+    FROM otel_traces
+    WHERE Timestamp >= now() - INTERVAL 24 HOUR
+    GROUP BY developer, machine
+    ORDER BY spans DESC
+    FORMAT TSVWithNames"'
+```
+
+### Privacy and security
+
+A developer identity is **PII**. Only set `enduser.id` / `team.id` in a trusted,
+**consented** team deployment — never to silently track individuals. The shared
+deployment inherits every caveat in
+[ADR-0004](../adr/0004-dashboard-exposure.md):
+
+- A LAN bind requires rotating `DASHBOARD_PASSWORD` (and `CLICKHOUSE_PASSWORD`)
+  first, and ideally a TLS reverse proxy in front of the dashboard.
+- The **OTLP receiver has no app-level auth** — anyone who can reach the
+  collector port can write telemetry, including spoofed resource attributes.
+  Treat the attribution as cooperative, not authenticated.
+- Keep `COPILOT_OTEL_CAPTURE_CONTENT=false`. Per-developer attribution is about
+  *who/which machine*, not prompt or code content.
+
+> **Note.** The dashboard does not yet ship a built-in per-developer
+> filter/panel — that is out of scope for now. The attribution is available
+> today via these resource attributes in `otel_traces.ResourceAttributes`,
+> queryable as shown above.
 
 ## Persistence
 

@@ -292,6 +292,12 @@ This is a **local-first** stack. The defaults assume loopback only.
 - **Before exposing on a LAN:** rotate `DASHBOARD_PASSWORD` and
   `CLICKHOUSE_PASSWORD`, put a TLS reverse proxy in front of the dashboard, and
   re-run `bash scripts/validate.sh all` + `gitleaks detect`.
+- **Shared / multi-developer deployments are opt-in.** The default is one
+  developer on one machine. If a team intentionally points many machines at one
+  collector and dashboard (the ADR-0004 LAN bind), see
+  [Differentiating developers and machines](docs/monitoring/README.md#differentiating-developers-and-machines-shared-deployments)
+  for the consented, client-side `OTEL_RESOURCE_ATTRIBUTES` attribution that
+  tells whose telemetry is whose.
 
 See [`SECURITY.md`](SECURITY.md) for the disclosure policy and the operator
 hardening checklist, and [`docs/monitoring/README.md`](docs/monitoring/README.md)
