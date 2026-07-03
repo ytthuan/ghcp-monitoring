@@ -10,8 +10,8 @@ import { test, expect } from "@playwright/test";
  */
 
 async function nesPresent(page: import("@playwright/test").Page): Promise<boolean> {
-  // Cheap probe: render /models, wait for the cost-decomposition card body
-  // to populate (it's client-fetched via TanStack Query, so SSR HTML is empty),
+  // Cheap probe: render /models, wait for the model surfaces to populate
+  // (they're client-fetched via TanStack Query, so SSR HTML is empty),
   // then check for any copilot-nes-* token in the body.
   await page.goto("/models?range=30d", { waitUntil: "domcontentloaded" });
   const card = page.locator('[data-testid="models-cost-decomposition"]');
@@ -23,7 +23,7 @@ async function nesPresent(page: import("@playwright/test").Page): Promise<boolea
 }
 
 test.describe("Internal model disclosure — copilot-nes-*", () => {
-  test("Home cost decomposition shows 'Included' pill for NES rows", async ({
+  test("Home AI Units by model card shows 'Included' pill when NES rows are metered", async ({
     page,
   }) => {
     const present = await nesPresent(page);
@@ -33,26 +33,31 @@ test.describe("Internal model disclosure — copilot-nes-*", () => {
     await page.waitForTimeout(600);
     const card = page.locator('[data-testid="overview-cost-decomposition"]');
     if ((await card.count()) === 0) {
-      test.skip(true, "[skip] cost decomposition card not on Home");
+      test.skip(true, "[skip] AI Units by model card not on Home");
       return;
     }
+    const nesInCard = await card.locator("text=/copilot-nes-/").count();
+    test.skip(
+      nesInCard === 0,
+      "[skip] copilot-nes-* has no metered AI Units in the Home AIU card",
+    );
     const badge = card.locator('[data-testid="internal-model-badge"]').first();
     await expect(badge).toBeVisible();
     await expect(badge).toHaveAccessibleName(/Copilot-internal model/i);
   });
 
-  test("/models breakdown card mounts the InternalModelBadge for NES rows", async ({
+  test("/models leaderboard mounts the InternalModelBadge for NES rows", async ({
     page,
   }) => {
     const present = await nesPresent(page);
     test.skip(!present, "[skip] no copilot-nes-* telemetry in window");
 
-    const card = page.locator('[data-testid="models-cost-decomposition"]');
-    if ((await card.count()) === 0) {
-      test.skip(true, "[skip] decomposition card not on /models");
+    const row = page.locator("tbody tr", { hasText: /copilot-nes-/ }).first();
+    if ((await row.count()) === 0) {
+      test.skip(true, "[skip] copilot-nes-* not present in models leaderboard");
       return;
     }
-    const badge = card.locator('[data-testid="internal-model-badge"]').first();
+    const badge = row.locator('[data-testid="internal-model-badge"]').first();
     await expect(badge).toBeVisible();
   });
 
@@ -80,12 +85,12 @@ test.describe("Internal model disclosure — copilot-nes-*", () => {
 
     await page.goto("/models?range=30d", { waitUntil: "domcontentloaded" });
     await page.waitForTimeout(600);
-    const card = page.locator('[data-testid="models-cost-decomposition"]');
-    if ((await card.count()) === 0) {
-      test.skip(true, "[skip] decomposition card not on /models");
+    const row = page.locator("tbody tr", { hasText: /copilot-nes-/ }).first();
+    if ((await row.count()) === 0) {
+      test.skip(true, "[skip] copilot-nes-* not present in models leaderboard");
       return;
     }
-    const badge = card.locator('[data-testid="internal-model-badge"]').first();
+    const badge = row.locator('[data-testid="internal-model-badge"]').first();
     await expect(badge).toBeVisible();
     // Aria-label is the disclosure description (set in InternalModelBadge).
     const label = (await badge.getAttribute("aria-label")) ?? "";

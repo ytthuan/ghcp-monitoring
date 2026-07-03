@@ -28,6 +28,7 @@ vi.mock("../../app/server/queries/span_projection", async () => {
           agent_name: "fixture-agent",
           conversation_id: "session-1",
           copilot_cost: 7.5,
+          nano_aiu: 8_490_000_000,
         },
       ];
     }),
@@ -74,12 +75,14 @@ describe("clickhouse calls query", () => {
       agent_name: "fixture-agent",
       conversation_id: "session-1",
       copilot_cost: 7.5,
+      aiu: 8.49,
     });
 
     expect(querySpans).toHaveBeenCalledTimes(2);
     const rowSql = String(querySpans.mock.calls[1]?.[0] ?? "");
     expect(rowSql).toContain("formatDateTime(timestamp, '%Y-%m-%dT%H:%i:%SZ') AS call_timestamp");
     expect(rowSql).toContain("copilot_cost                 AS copilot_cost");
+    expect(rowSql).toContain("copilot_nano_aiu             AS nano_aiu");
     expect(rowSql).not.toContain("AS timestamp");
     expect(rowSql).toContain("WHERE timestamp BETWEEN parseDateTime64BestEffort({from:String}) AND parseDateTime64BestEffort({to:String})");
     expect(rowSql).toContain("ORDER BY timestamp DESC");

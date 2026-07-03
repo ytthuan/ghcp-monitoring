@@ -4,13 +4,9 @@ import { test, expect } from "@playwright/test";
 //   1. The literal `1m-internal` suffix must never reach the UI — it is
 //      stripped at the SQL layer (`replaceRegexpOne`) for every query that
 //      reads `gen_ai.{request,response}.model`, plus a defensive
-//      `normalizeModelName()` at the TS pricing layer.
-//   2. Cost estimates fall back from response_model → request_model when
-//      the response side doesn't resolve to a known rate. We can't easily
-//      assert the fallback without seeded fixture data, so this spec only
-//      asserts the absence of the suffix; the fallback is exercised by
-//      pricing.ts unit tests (none yet) and by visual confirmation on
-//      `/calls` (cost cell tooltip "priced as <model>").
+//      `normalizeModelName()` at the TS compatibility layer.
+//   2. AI Units are reported directly by GitHub (`github.copilot.nano_aiu`),
+//      so there is no longer a litellm cost-cell model fallback to assert here.
 
 const ROUTES = ["/", "/models", "/calls"] as const;
 

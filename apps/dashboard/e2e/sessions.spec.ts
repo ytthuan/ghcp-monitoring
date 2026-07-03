@@ -13,7 +13,17 @@ test("sessions list: sortable headers + sticky header + j/Enter opens detail", a
   const table = page.locator("table").first();
   const empty = page.getByText(/no sessions in this range|no data yet/i).first();
   const queryError = page.getByText(/query failed/i).first();
-  await expect(table.or(empty).or(queryError)).toBeVisible({ timeout: 30_000 });
+  await Promise.race([
+    table.waitFor({ state: "visible", timeout: 30_000 }),
+    empty.waitFor({ state: "visible", timeout: 30_000 }),
+    queryError.waitFor({ state: "visible", timeout: 30_000 }),
+  ]).catch(() => {});
+  expect(
+    (await table.isVisible().catch(() => false)) ||
+      (await empty.isVisible().catch(() => false)) ||
+      (await queryError.isVisible().catch(() => false)),
+    "expected sessions table OR empty-state OR query-failure to render",
+  ).toBe(true);
 
   if (!(await table.isVisible().catch(() => false))) {
     test.skip(true, "no sessions available — environment without data");
@@ -30,6 +40,9 @@ test("sessions list: sortable headers + sticky header + j/Enter opens detail", a
   await expect(callsHeader).toHaveAttribute("aria-sort", /ascending|descending/);
 
   const firstRow = page.locator('[data-testid="session-row"]').first();
+  if (!(await firstRow.isVisible().catch(() => false))) {
+    test.skip(true, "no sessions available — environment without rows");
+  }
   await expect(firstRow).toBeVisible();
 
   // Keyboard nav: focus the page body, press j then Enter to open detail.
@@ -48,12 +61,25 @@ test("session detail: breadcrumb + summary + timeline + redaction default", asyn
 
   const table = page.locator("table").first();
   const empty = page.getByText(/no sessions in this range|no data yet/i).first();
-  await expect(table.or(empty)).toBeVisible({ timeout: 30_000 });
+  await Promise.race([
+    table.waitFor({ state: "visible", timeout: 30_000 }),
+    empty.waitFor({ state: "visible", timeout: 30_000 }),
+  ]).catch(() => {});
+  expect(
+    (await table.isVisible().catch(() => false)) ||
+      (await empty.isVisible().catch(() => false)),
+    "expected sessions table OR empty-state to render",
+  ).toBe(true);
   if (!(await table.isVisible().catch(() => false))) {
     test.skip(true, "no sessions available — environment without data");
   }
 
-  await page.locator('[data-testid="session-row"]').first().click();
+  const firstSession = page.locator('[data-testid="session-row"]').first();
+  if (!(await firstSession.isVisible().catch(() => false))) {
+    test.skip(true, "no sessions available — environment without rows");
+  }
+  await firstSession.focus();
+  await firstSession.press("Enter");
   await expect(page).toHaveURL(/\/sessions\/.+/, { timeout: 10_000 });
 
   // Summary header: session id + copy button + turn count + total tokens.

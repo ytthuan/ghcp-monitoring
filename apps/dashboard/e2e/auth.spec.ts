@@ -5,8 +5,8 @@ const BASE = (process.env.BASE_URL ?? "http://127.0.0.1:6969").replace(/^https?:
 // Run auth contract tests only once (desktop-chromium project) — the contract
 // is server-side and not browser-specific.
 test.describe("auth", () => {
-  test.beforeEach((_fixtures, testInfo) => {
-    test.skip(testInfo.project.name !== "desktop-chromium", "runs once on desktop-chromium");
+  test.beforeEach(() => {
+    test.skip(test.info().project.name !== "desktop-chromium", "runs once on desktop-chromium");
   });
 
   test("401 without credentials", async () => {

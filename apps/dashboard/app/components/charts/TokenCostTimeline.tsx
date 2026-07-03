@@ -10,7 +10,7 @@ import {
 } from "recharts";
 import { ChartContainer, type ChartConfig } from "~/components/ui/chart";
 import { TOKEN_COLORS } from "~/lib/colors";
-import { formatCompact, formatUsd, formatExact } from "~/lib/format";
+import { formatCompact, formatAiu, formatExact } from "~/lib/format";
 import { formatHourLabelInTz } from "~/lib/use-timezone";
 import { cn } from "~/lib/utils";
 
@@ -20,7 +20,7 @@ export interface TokenCostPoint {
   cache_read: number;
   output: number;
   cache_create: number;
-  cost: number;
+  aiu: number;
 }
 
 const COST_COLOR = "hsl(var(--foreground))";
@@ -56,7 +56,7 @@ export function TokenCostTimeline({
 }) {
   const config: ChartConfig = Object.fromEntries([
     ...BANDS.map((b) => [b.key, { label: b.label, color: b.color }]),
-    ["cost", { label: "Est. cost", color: COST_COLOR }],
+    ["aiu", { label: "AI Units", color: COST_COLOR }],
   ]);
   const latest = data.at(-1);
   const interval = tickInterval(data.length);
@@ -78,8 +78,8 @@ export function TokenCostTimeline({
         ))}
         <li className="flex items-center gap-1.5">
           <span className="h-0.5 w-3 rounded-full" style={{ background: COST_COLOR }} />
-          <span className="text-muted-foreground">Est. cost</span>
-          <span className="font-medium tabular-nums">{formatUsd(latest?.cost ?? 0)}</span>
+          <span className="text-muted-foreground">AI Units</span>
+          <span className="font-medium tabular-nums">{formatAiu(latest?.aiu ?? 0)}</span>
         </li>
       </ul>
       <ChartContainer config={config} className={cn("h-[280px]", className)}>
@@ -100,7 +100,7 @@ export function TokenCostTimeline({
             yAxisId="cost"
             orientation="right"
             width={56}
-            tickFormatter={(v: number) => formatUsd(v)}
+            tickFormatter={(v: number) => formatAiu(v)}
           />
           <Tooltip
             content={({ active, payload, label }) => {
@@ -119,8 +119,8 @@ export function TokenCostTimeline({
                         />
                         <span className="opacity-70">{p.name}</span>
                         <span className="ml-auto font-mono">
-                          {p.dataKey === "cost"
-                            ? formatUsd(Number(p.value ?? 0))
+                          {p.dataKey === "aiu"
+                            ? formatAiu(Number(p.value ?? 0))
                             : formatExact(Number(p.value ?? 0))}
                         </span>
                       </div>
@@ -147,8 +147,8 @@ export function TokenCostTimeline({
           <Line
             yAxisId="cost"
             type="monotone"
-            dataKey="cost"
-            name="Est. cost"
+            dataKey="aiu"
+            name="AI Units"
             stroke={COST_COLOR}
             strokeWidth={2}
             dot={false}

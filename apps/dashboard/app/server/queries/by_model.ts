@@ -1,5 +1,5 @@
 import { buildProjectionWhere, normalizeModelExpr } from "../filters";
-import { estimateCostBreakdown, internalModelInfo } from "../pricing";
+import { internalModelInfo } from "../pricing";
 import {
   CHAT_SPAN_SQL,
   DASHBOARD_SPANS_TABLE,
@@ -19,6 +19,7 @@ export async function getByModel(filters: Filters): Promise<ModelRow[]> {
       toUInt64(sum(cache_create_tokens)) AS cache_create,
       toUInt64(count()) AS calls,
       toUInt64(sum(duration_ns)) AS total_duration_ns,
+      toUInt64(sum(copilot_nano_aiu)) AS nano_aiu,
       sum(copilot_cost) AS copilot_cost
     FROM ${DASHBOARD_SPANS_TABLE}
     ${where}
@@ -31,31 +32,16 @@ export async function getByModel(filters: Filters): Promise<ModelRow[]> {
   return rows.map((r) => {
     const request_model = String(r.request_model);
     const response_model = String(r.response_model);
-    const input = Number(r.input ?? 0);
-    const output = Number(r.output ?? 0);
-    const cache_read = Number(r.cache_read ?? 0);
-    const cache_create = Number(r.cache_create ?? 0);
-    const cost = estimateCostBreakdown({
-      requestModel: request_model,
-      responseModel: response_model,
-      input,
-      output,
-      cache_read,
-      cache_create,
-    });
     return {
       request_model,
       response_model,
-      input,
-      output,
-      cache_read,
-      cache_create,
+      input: Number(r.input ?? 0),
+      output: Number(r.output ?? 0),
+      cache_read: Number(r.cache_read ?? 0),
+      cache_create: Number(r.cache_create ?? 0),
       calls: Number(r.calls ?? 0),
       total_duration_ns: Number(r.total_duration_ns ?? 0),
-      cost_input: cost?.breakdown.input ?? null,
-      cost_output: cost?.breakdown.output ?? null,
-      cost_cache_read: cost?.breakdown.cache_read ?? null,
-      cost_cache_create: cost?.breakdown.cache_create ?? null,
+      aiu: Number(r.nano_aiu ?? 0) / 1e9,
       copilot_cost: Number(r.copilot_cost ?? 0),
       is_internal:
         internalModelInfo(request_model) != null ||

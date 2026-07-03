@@ -132,11 +132,11 @@ export function CommandStrip({
         detail={strip.ingest.detail}
       />
       <Chip
-        tone={strip.pricing.ok ? "ok" : "warn"}
+        tone={strip.metering.ok ? "ok" : "warn"}
         icon={<Tag className="h-3.5 w-3.5" />}
-        label="Pricing"
-        value={strip.pricing.label}
-        detail={strip.pricing.detail}
+        label="Metering"
+        value={strip.metering.label}
+        detail={strip.metering.detail}
       />
       <Chip
         tone={strip.reveal.revealed ? "warn" : "muted"}

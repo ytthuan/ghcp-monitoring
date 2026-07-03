@@ -43,6 +43,7 @@ export async function getTrend(args: {
       toUInt64(sum(output_tokens))       AS output,
       toUInt64(sum(cache_read_tokens))   AS cache_read,
       toUInt64(sum(cache_create_tokens)) AS cache_create,
+      toUInt64(sum(copilot_nano_aiu))    AS nano_aiu,
       toUInt64(count())                                                           AS calls
     FROM ${DASHBOARD_SPANS_TABLE}
     ${where}
@@ -57,6 +58,7 @@ export async function getTrend(args: {
     output: Number(r.output ?? 0),
     cache_read: Number(r.cache_read ?? 0),
     cache_create: Number(r.cache_create ?? 0),
+    aiu: Number(r.nano_aiu ?? 0) / 1e9,
     calls: Number(r.calls ?? 0),
   }));
 }

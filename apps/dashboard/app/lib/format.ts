@@ -79,6 +79,20 @@ export function formatCredits(n: number | null | undefined): string {
   return CREDITS.format(n);
 }
 
+/**
+ * formatAiu — GitHub Copilot metered billing in AI Units (the
+ * `github.copilot.nano_aiu` span attribute, divided by 1e9). This is the
+ * PRIMARY cost metric — it replaced the litellm per-token USD estimate. Values
+ * range from small per-call amounts (e.g. 8.49, 26.44) to large window totals
+ * (e.g. 15,531). Renders with a thousands separator and up to 2 decimals,
+ * trimming trailing zeros. Does NOT append a unit — callers add "AIU" /
+ * "AI Units" so it composes in labels and axis ticks. null/NaN → "—".
+ */
+export function formatAiu(n: number | null | undefined): string {
+  if (n == null || Number.isNaN(n)) return "—";
+  return CREDITS.format(n);
+}
+
 export function formatPct(n: number | null | undefined): string {
   if (n == null || Number.isNaN(n)) return "—";
   return PCT.format(n);

@@ -24,7 +24,8 @@ test.describe("span detail dialog", () => {
 
     const firstRow = table.locator("tbody tr").first();
     await expect(firstRow).toBeVisible({ timeout: 10_000 });
-    await firstRow.click({ position: { x: 24, y: 12 } });
+    await firstRow.focus();
+    await firstRow.press("Enter");
 
     await expect(page).toHaveURL(/\/traces\/[0-9a-f]+/i, { timeout: 10_000 });
 

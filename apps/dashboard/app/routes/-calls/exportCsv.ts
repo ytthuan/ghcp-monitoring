@@ -26,7 +26,7 @@ const ALLOWED_EXPORT_COLUMNS = new Set<string>([
   "conversation_id",
   "trace_id",
   "span_id",
-  "est_cost",
+  "aiu",
   "credits",
 ]);
 
@@ -39,11 +39,7 @@ function csvEscape(v: unknown): string {
   return s;
 }
 
-function cellValue(
-  row: CallRow,
-  id: string,
-  estCostUsd: number | null,
-): string {
+function cellValue(row: CallRow, id: string): string {
   switch (id) {
     case "timestamp":
       return row.timestamp;
@@ -71,8 +67,9 @@ function cellValue(
       return row.trace_id;
     case "span_id":
       return row.span_id;
-    case "est_cost":
-      return estCostUsd == null ? "" : estCostUsd.toFixed(6);
+    case "aiu":
+      // Metered GitHub AI Units (github.copilot.nano_aiu / 1e9).
+      return String(row.aiu);
     case "credits":
       return String(row.copilot_cost);
     default:
@@ -84,16 +81,14 @@ function cellValue(
 export function buildCallsCsv(opts: {
   rows: CallRow[];
   visibleIds: readonly string[];
-  estCost?: (row: CallRow) => number | null;
 }): string {
-  const { rows, visibleIds, estCost } = opts;
+  const { rows, visibleIds } = opts;
   const cols = visibleIds.filter((id) => ALLOWED_EXPORT_COLUMNS.has(id));
   if (cols.length === 0) return "";
   const header = cols.map(csvEscape).join(",");
-  const lines = rows.map((r) => {
-    const cost = estCost ? estCost(r) : null;
-    return cols.map((id) => csvEscape(cellValue(r, id, cost))).join(",");
-  });
+  const lines = rows.map((r) =>
+    cols.map((id) => csvEscape(cellValue(r, id))).join(","),
+  );
   return [header, ...lines].join("\n");
 }
 

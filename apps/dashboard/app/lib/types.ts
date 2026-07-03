@@ -29,6 +29,18 @@ export const TotalsRow = z.object({
   // How many chat calls actually carried a github.copilot.cost attribute, so
   // the UI can flag when the credits total is an undercount.
   copilot_cost_calls: z.number().default(0),
+  // Metered GitHub AI Units (github.copilot.nano_aiu / 1e9), summed over chat
+  // spans. This is the primary cost metric — it replaces the litellm estimate.
+  aiu: z.number().default(0),
+  // Chat calls that carried a nano_aiu attribute (AI Units coverage numerator).
+  aiu_calls: z.number().default(0),
+  // invoke_agent wrapper token sums, EXCLUDED from the chat-only totals above.
+  // Surfaced only to explain the de-duplication: wrappers re-report the sum of
+  // their child chat calls' tokens, so counting them would double-count (~2x).
+  agent_input: z.number().default(0),
+  agent_output: z.number().default(0),
+  agent_cache_read: z.number().default(0),
+  agent_cache_create: z.number().default(0),
 });
 export type TotalsRow = z.infer<typeof TotalsRow>;
 
@@ -38,6 +50,8 @@ export const TrendPoint = z.object({
   output: z.number(),
   cache_read: z.number(),
   cache_create: z.number(),
+  // Metered GitHub AI Units (nano_aiu / 1e9) in this bucket, chat-only.
+  aiu: z.number().default(0),
   calls: z.number(),
 });
 export type TrendPoint = z.infer<typeof TrendPoint>;
@@ -51,10 +65,10 @@ export const ModelRow = z.object({
   cache_create: z.number(),
   calls: z.number(),
   total_duration_ns: z.number(),
-  cost_input: z.number().nullable().default(null),
-  cost_output: z.number().nullable().default(null),
-  cost_cache_read: z.number().nullable().default(null),
-  cost_cache_create: z.number().nullable().default(null),
+  // Metered GitHub AI Units (nano_aiu / 1e9) for this model, chat-only. Primary
+  // spend metric — the litellm per-token-bucket cost breakdown was removed.
+  aiu: z.number().default(0),
+  // GitHub premium-request billing cost (AI Credits) for this model.
   copilot_cost: z.number().default(0),
   is_internal: z.boolean().default(false),
 });
@@ -92,6 +106,8 @@ export const CallRow = z.object({
   agent_name: z.string(),
   conversation_id: z.string(),
   copilot_cost: z.number().default(0),
+  // Metered GitHub AI Units (nano_aiu / 1e9) for this call.
+  aiu: z.number().default(0),
 });
 export type CallRow = z.infer<typeof CallRow>;
 

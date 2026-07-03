@@ -6,10 +6,9 @@ import { useFilters } from "~/lib/use-filters";
 import { BarHorizontal } from "~/components/charts/BarHorizontal";
 import { ChartSkeleton } from "~/components/layout/Skeletons";
 import { EmptyState } from "~/components/layout/EmptyState";
-import { formatPct, formatUsd, formatCompact, formatNumber } from "~/lib/format";
+import { formatPct, formatCompact, formatNumber } from "~/lib/format";
 import { cacheHitRatio } from "~/lib/token-math";
 import { FiltersSchema, type Filters } from "~/lib/types";
-import { rateFor } from "~/server/pricing";
 import {
   ChartCard,
   LegendList,
@@ -50,19 +49,11 @@ function CachePage() {
 
   let totalRead = 0;
   let totalInput = 0;
-  let savings = 0;
-  let pricedRead = 0;
   for (const r of q.data) {
     totalRead += r.cache_read;
     totalInput += r.input;
-    const rate = rateFor(r.model);
-    if (rate) {
-      savings += (r.cache_read * (rate.input - rate.cache_read)) / 1_000_000;
-      pricedRead += r.cache_read;
-    }
   }
   const overall = cacheHitRatio(totalInput, totalRead);
-  const pricingComplete = pricedRead === totalRead && totalRead > 0;
 
   const chartData = q.data.map((r) => ({
     model: r.model,
@@ -104,15 +95,6 @@ function CachePage() {
                 label="Prompt input"
                 value={formatCompact(totalInput)}
                 hint={`${formatNumber(totalInput)} tokens`}
-              />
-              <QuickStat
-                label="Estimated savings"
-                value={pricingComplete || savings > 0 ? formatUsd(savings) : "—"}
-                hint={
-                  pricingComplete
-                    ? "Rate from app/server/pricing.ts: (input rate − cache_read rate) × cache_read tokens."
-                    : "Pricing data unavailable for some models in this range — savings is a partial estimate."
-                }
               />
             </div>
           </SidePanelSection>

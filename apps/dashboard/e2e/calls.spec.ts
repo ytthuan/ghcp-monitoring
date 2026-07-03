@@ -134,6 +134,9 @@ test.describe("calls page polish (wave 3)", () => {
     expect(filePath).toBeTruthy();
     if (filePath) {
       const body = fs.readFileSync(filePath, "utf8");
+      const header = body.split(/\r?\n/, 1)[0] ?? "";
+      expect(header.split(",")).toContain("aiu");
+      expect(header).not.toContain("est_cost");
       // Telemetry safety: never leak prompt/response/tool content.
       expect(body).not.toMatch(/prompt:/i);
       expect(body).not.toMatch(/response:/i);

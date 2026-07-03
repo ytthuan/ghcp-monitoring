@@ -2,10 +2,7 @@ import { buildProjectionWhere, normalizeModelExpr } from "../filters";
 import {
   additiveTokenTotal,
   cacheHitRatio,
-  estimateCostBreakdown,
   internalModelInfo,
-  pickPricingModel,
-  type ModelRate,
 } from "../pricing";
 import type { Filters, Granularity, HeatCell } from "../../lib/types";
 import { getHeatmap } from "./heatmap";
@@ -18,7 +15,8 @@ import {
 
 export interface CostTrendPoint {
   bucket: string;
-  cost: number;
+  /** Metered GitHub AI Units (nano_aiu / 1e9) in this bucket. */
+  aiu: number;
   calls: number;
   tokens: number;
   cache_ratio: number;
@@ -40,14 +38,11 @@ export interface ModelInsightRow {
   cache_create: number;
   reasoning: number;
   tokens: number;
-  cost: number | null;
-  cost_input: number | null;
-  cost_output: number | null;
-  cost_cache_read: number | null;
-  cost_cache_create: number | null;
+  /** Metered GitHub AI Units (nano_aiu / 1e9) for this model. */
+  aiu: number;
   is_internal: boolean;
-  cost_per_1k: number | null;
-  cost_per_call: number | null;
+  aiu_per_1k: number | null;
+  aiu_per_call: number | null;
   tokens_per_call: number;
   p90_ms: number | null;
 }
@@ -94,21 +89,13 @@ export interface LargestTraceRow {
 }
 
 export interface OverviewInsights {
-  cost: {
-    total: number;
-    unknownModels: number;
-  };
+  /** Metered GitHub AI Units (nano_aiu / 1e9) summed across chat spans. */
+  aiuTotal: number;
   costTrend: CostTrendPoint[];
   tokenMix: TokenMixRow[];
   cacheRatioTrend: Array<{ bucket: string; value: number }>;
-  cacheSavings: {
-    savings: number;
-    eligibleCacheRead: number;
-    totalCacheRead: number;
-    coverage: number;
-  };
   modelEconomics: ModelInsightRow[];
-  modelCostShare: Array<{ model: string; cost: number }>;
+  modelAiuShare: Array<{ model: string; aiu: number }>;
   agentShare: AgentInsightRow[];
   tools: ToolInsightRow[];
   toolTrend: Array<Record<string, string | number>>;
@@ -146,6 +133,7 @@ interface ModelBucketRow {
   cache_read: string | number;
   cache_create: string | number;
   reasoning: string | number;
+  nano_aiu: string | number;
   calls: string | number;
 }
 
@@ -194,7 +182,9 @@ interface TraceShapeRow {
   errors: string | number;
 }
 
-const M = 1_000_000;
+function num(value: string | number | null | undefined): number {
+  return Number(value ?? 0);
+}
 
 function bucketExprTz(
   granularity: Granularity,
@@ -209,10 +199,6 @@ function bucketExprTz(
     default:
       return `toStartOfHour(${column}, {tz:String})`;
   }
-}
-
-function num(value: string | number | null | undefined): number {
-  return Number(value ?? 0);
 }
 
 function emptySummary(): PercentileSummary {
@@ -239,11 +225,6 @@ function settledValue<T>(
   return fallback;
 }
 
-function cacheSavingsFor(rate: ModelRate, cacheRead: number): number | null {
-  if (cacheRead <= 0 || rate.input <= rate.cache_read) return null;
-  return (cacheRead * (rate.input - rate.cache_read)) / M;
-}
-
 function trendRowsByBucket(modelBuckets: ModelBucketRow[]): {
   costTrend: CostTrendPoint[];
   cacheRatioTrend: Array<{ bucket: string; value: number }>;
@@ -251,7 +232,7 @@ function trendRowsByBucket(modelBuckets: ModelBucketRow[]): {
   const byBucket = new Map<
     string,
     {
-      cost: number;
+      aiu: number;
       calls: number;
       tokens: number;
       input: number;
@@ -266,7 +247,7 @@ function trendRowsByBucket(modelBuckets: ModelBucketRow[]): {
     const current =
       byBucket.get(bucket) ??
       {
-        cost: 0,
+        aiu: 0,
         calls: 0,
         tokens: 0,
         input: 0,
@@ -278,15 +259,7 @@ function trendRowsByBucket(modelBuckets: ModelBucketRow[]): {
     const output = num(row.output);
     const cache_read = num(row.cache_read);
     const cache_create = num(row.cache_create);
-    const cost = estimateCostBreakdown({
-      requestModel: row.request_model,
-      responseModel: row.response_model,
-      input,
-      output,
-      cache_read,
-      cache_create,
-    })?.cost;
-    current.cost += cost ?? 0;
+    current.aiu += num(row.nano_aiu) / 1e9;
     current.calls += num(row.calls);
     current.input += input;
     current.output += output;
@@ -305,7 +278,7 @@ function trendRowsByBucket(modelBuckets: ModelBucketRow[]): {
   return {
     costTrend: ordered.map(([bucket, row]) => ({
       bucket,
-      cost: row.cost,
+      aiu: row.aiu,
       calls: row.calls,
       tokens: row.tokens,
       cache_ratio: cacheHitRatio(row.input, row.cache_read),
@@ -322,24 +295,20 @@ function modelEconomics(
   latencies: ModelLatencyRow[],
 ): {
   rows: ModelInsightRow[];
-  costShare: Array<{ model: string; cost: number }>;
+  aiuShare: Array<{ model: string; aiu: number }>;
   tokenMix: TokenMixRow[];
-  cacheSavings: OverviewInsights["cacheSavings"];
-  cost: OverviewInsights["cost"];
+  aiuTotal: number;
 } {
   const byModel = new Map<
     string,
-    Omit<ModelInsightRow, "cost_per_1k" | "cost_per_call" | "tokens_per_call" | "p90_ms" | "is_internal">
+    Omit<ModelInsightRow, "aiu_per_1k" | "aiu_per_call" | "tokens_per_call" | "p90_ms" | "is_internal">
   >();
   let totalInput = 0;
   let totalOutput = 0;
   let totalCacheRead = 0;
   let totalCacheCreate = 0;
   let totalReasoning = 0;
-  let eligibleCacheRead = 0;
-  let savings = 0;
-  let costTotal = 0;
-  const unknownModels = new Set<string>();
+  let aiuTotal = 0;
 
   for (const row of modelBuckets) {
     const model = row.model || row.response_model || row.request_model || "unknown";
@@ -356,11 +325,7 @@ function modelEconomics(
         cache_create: 0,
         reasoning: 0,
         tokens: 0,
-        cost: null,
-        cost_input: null,
-        cost_output: null,
-        cost_cache_read: null,
-        cost_cache_create: null,
+        aiu: 0,
       };
     const input = num(row.input);
     const output = num(row.output);
@@ -368,49 +333,21 @@ function modelEconomics(
     const cache_create = num(row.cache_create);
     const reasoning = num(row.reasoning);
     const calls = num(row.calls);
-    const cost = estimateCostBreakdown({
-      requestModel: row.request_model,
-      responseModel: row.response_model,
-      input,
-      output,
-      cache_read,
-      cache_create,
-    });
-    const picked = pickPricingModel(row.request_model, row.response_model);
-    const rowSavings = picked ? cacheSavingsFor(picked.rate, cache_read) : null;
-    if (rowSavings != null) {
-      savings += rowSavings;
-      eligibleCacheRead += cache_read;
-    }
-    if (cost) {
-      costTotal += cost.cost;
-    } else {
-      // NOTE: internal-only models (e.g. copilot-nes-*) now resolve to a
-      // zero-rate via pricing.rateFor(), so `cost` is non-null with cost === 0
-      // and they are intentionally NOT added to `unknownModels`. Only models
-      // with no resolvable rate at all land here.
-      unknownModels.add(model);
-    }
+    const aiu = num(row.nano_aiu) / 1e9;
+    aiuTotal += aiu;
     current.calls += calls;
     current.input += input;
     current.output += output;
     current.cache_read += cache_read;
     current.cache_create += cache_create;
     current.reasoning += reasoning;
+    current.aiu += aiu;
     current.tokens += additiveTokenTotal({
       input,
       output,
       cache_create,
       reasoning,
     });
-    if (cost) {
-      current.cost = (current.cost ?? 0) + cost.cost;
-      current.cost_input = (current.cost_input ?? 0) + cost.breakdown.input;
-      current.cost_output = (current.cost_output ?? 0) + cost.breakdown.output;
-      current.cost_cache_read = (current.cost_cache_read ?? 0) + cost.breakdown.cache_read;
-      current.cost_cache_create =
-        (current.cost_cache_create ?? 0) + cost.breakdown.cache_create;
-    }
     byModel.set(model, current);
     totalInput += input;
     totalOutput += output;
@@ -422,16 +359,14 @@ function modelEconomics(
   const p90ByModel = new Map(latencies.map((row) => [row.model, num(row.p90_ms)]));
   const rows = [...byModel.values()]
     .map((row) => {
-      const cost = row.cost ?? null;
       const is_internal =
         internalModelInfo(row.request_model) != null ||
         internalModelInfo(row.response_model) != null;
       return {
         ...row,
-        cost,
         is_internal,
-        cost_per_1k: cost != null && row.tokens > 0 ? (cost / row.tokens) * 1000 : null,
-        cost_per_call: cost != null && row.calls > 0 ? cost / row.calls : null,
+        aiu_per_1k: row.tokens > 0 ? (row.aiu / row.tokens) * 1000 : null,
+        aiu_per_call: row.calls > 0 ? row.aiu / row.calls : null,
         tokens_per_call: row.calls > 0 ? row.tokens / row.calls : 0,
         p90_ms: p90ByModel.get(row.model) ?? null,
       };
@@ -441,9 +376,9 @@ function modelEconomics(
 
   return {
     rows,
-    costShare: rows
-      .filter((row) => (row.cost ?? 0) > 0)
-      .map((row) => ({ model: row.model, cost: row.cost ?? 0 })),
+    aiuShare: rows
+      .filter((row) => row.aiu > 0)
+      .map((row) => ({ model: row.model, aiu: row.aiu })),
     tokenMix: [
       { name: "input", value: totalInput },
       { name: "output", value: totalOutput },
@@ -451,16 +386,7 @@ function modelEconomics(
       { name: "cache_create", value: totalCacheCreate },
       { name: "reasoning", value: totalReasoning },
     ].filter((row) => row.value > 0),
-    cacheSavings: {
-      savings,
-      eligibleCacheRead,
-      totalCacheRead,
-      coverage: totalCacheRead > 0 ? eligibleCacheRead / totalCacheRead : 0,
-    },
-    cost: {
-      total: costTotal,
-      unknownModels: unknownModels.size,
-    },
+    aiuTotal,
   };
 }
 
@@ -516,13 +442,17 @@ export async function getOverviewInsights(args: {
       toUInt64(sum(cache_read_tokens)) AS cache_read,
       toUInt64(sum(cache_create_tokens)) AS cache_create,
       toUInt64(sum(reasoning_output_tokens)) AS reasoning,
+      toUInt64(sum(copilot_nano_aiu)) AS nano_aiu,
       toUInt64(count()) AS calls
     FROM ${DASHBOARD_SPANS_TABLE}
     ${where}
       ${whereAnd} ${CHAT_SPAN_SQL}
     GROUP BY bucket, model, request_model, response_model
     ORDER BY bucket ASC, input + output + cache_create DESC
-    LIMIT 1500
+    -- Must exceed (buckets × distinct model combos) or the AI Units trend and
+    -- model economics silently truncate LATER buckets (e.g. a 30d/1h view would
+    -- otherwise keep only its first ~1500 rows). 50k covers realistic windows.
+    LIMIT 50000
   `;
 
   const modelLatencySql = `
@@ -817,13 +747,12 @@ export async function getOverviewInsights(args: {
   }));
 
   return {
-    cost: model.cost,
+    aiuTotal: model.aiuTotal,
     costTrend,
     tokenMix: model.tokenMix,
     cacheRatioTrend,
-    cacheSavings: model.cacheSavings,
     modelEconomics: model.rows,
-    modelCostShare: model.costShare,
+    modelAiuShare: model.aiuShare,
     agentShare: agentRows.map((row) => ({
       agent_name: String(row.agent_name ?? "unknown"),
       calls: num(row.calls),

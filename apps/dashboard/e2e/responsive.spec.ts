@@ -1,8 +1,8 @@
 import { test, expect } from "@playwright/test";
 
 test.describe("responsive (mobile only)", () => {
-  test.beforeEach((_fixtures, testInfo) => {
-    test.skip(testInfo.project.name !== "mobile-webkit", "mobile-only");
+  test.beforeEach(() => {
+    test.skip(test.info().project.name !== "mobile-webkit", "mobile-only");
   });
 
   test("hamburger opens nav with all 12 links", async ({ page }) => {

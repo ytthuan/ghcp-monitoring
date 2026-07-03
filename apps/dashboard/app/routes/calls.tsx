@@ -44,10 +44,8 @@ import { TableSkeleton } from "~/components/layout/Skeletons";
 import { EmptyState } from "~/components/layout/EmptyState";
 import { RevealableCell } from "~/components/data/RevealableCell";
 import { FormatCell } from "~/components/data/FormatCell";
-import { CostCell } from "~/components/data/CostCell";
-import { estimateCostBreakdown } from "~/server/pricing";
 import { cn } from "~/lib/utils";
-import { formatCredits, formatNumber } from "~/lib/format";
+import { formatAiu, formatCredits, formatNumber } from "~/lib/format";
 import { FiltersSchema, type CallRow, type Filters } from "~/lib/types";
 import { z } from "zod";
 import { useKeyboardRowNav } from "./-calls/useKeyboardRowNav";
@@ -94,7 +92,7 @@ const ALL_COLUMNS = [
   "cache_read",
   "cache_create",
   "duration_ms",
-  "est_cost",
+  "aiu",
   "credits",
   "finish_reasons",
   "agent_name",
@@ -110,7 +108,7 @@ const DEFAULT_VISIBLE: ColumnId[] = [
   "request_model",
   "input",
   "output",
-  "est_cost",
+  "aiu",
   "credits",
   "duration_ms",
   "content",
@@ -126,7 +124,7 @@ const COLUMN_LABELS: Record<ColumnId, string> = {
   cache_read: "Cache read",
   cache_create: "Cache create",
   duration_ms: "Duration",
-  est_cost: "Est. cost",
+  aiu: "AI Units",
   credits: "AI credits",
   finish_reasons: "Finish",
   agent_name: "Agent",
@@ -251,20 +249,21 @@ function CallsPage() {
         ),
       },
       {
-        id: "est_cost",
-        header: () => <div className="text-right">Est. cost</div>,
+        id: "aiu",
+        accessorKey: "aiu",
+        header: () => <div className="text-right">AI Units</div>,
         cell: (c) => {
-          const r = c.row.original;
+          const v = c.row.original.aiu;
           return (
-            <div className="text-right tabular-nums">
-              <CostCell
-                requestModel={r.request_model}
-                responseModel={r.response_model}
-                input={r.input}
-                output={r.output}
-                cache_read={r.cache_read}
-                cache_create={r.cache_create}
-              />
+            <div
+              className="text-right tabular-nums"
+              title="Metered GitHub AI Units (github.copilot.nano_aiu)"
+            >
+              {v > 0 ? (
+                formatAiu(v)
+              ) : (
+                <span className="text-muted-foreground">—</span>
+              )}
             </div>
           );
         },
@@ -383,15 +382,6 @@ function CallsPage() {
     const csv = buildCallsCsv({
       rows: dataRows,
       visibleIds: colVis.visibleArray,
-      estCost: (row) =>
-        estimateCostBreakdown({
-          requestModel: row.request_model,
-          responseModel: row.response_model,
-          input: row.input,
-          output: row.output,
-          cache_read: row.cache_read,
-          cache_create: row.cache_create,
-        })?.cost ?? null,
     });
     downloadCsv(csvFilename(), csv);
   }, [dataRows, colVis.visibleArray]);
@@ -582,7 +572,7 @@ function CallsPage() {
                           {...props}
                           onClick={(e) => {
                             // Avoid hijacking clicks on inner buttons / links /
-                            // popover triggers (RevealableCell, CostCell, etc.).
+                            // popover triggers (RevealableCell, etc.).
                             const target = e.target as HTMLElement;
                             if (
                               target.closest(

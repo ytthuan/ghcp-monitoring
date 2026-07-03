@@ -17,8 +17,7 @@
     "test:unit:watch": "vitest",
     "test:e2e": "playwright test",
     "test:e2e:dev": "BASE_URL=${BASE_URL:-http://127.0.0.1:3000} playwright test",
-    "test:e2e:install": "playwright install chromium webkit",
-    "refresh-pricing": "bash ../../scripts/refresh-pricing.sh"
+    "test:e2e:install": "playwright install chromium webkit"
   },
   "dependencies": {
     "@clickhouse/client": "^1.18.0",

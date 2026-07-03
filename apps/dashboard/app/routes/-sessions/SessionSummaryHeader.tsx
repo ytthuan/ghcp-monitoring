@@ -2,7 +2,7 @@
 import { Card, CardContent } from "~/components/ui/card";
 import { Badge } from "~/components/ui/badge";
 import { CopySessionIdButton } from "./CopySessionIdButton";
-import { formatCompact, formatUsd } from "~/lib/format";
+import { formatCompact } from "~/lib/format";
 import { additiveTokenTotal } from "~/lib/token-math";
 import type { SessionTurn } from "./types";
 
@@ -27,14 +27,11 @@ function topModels(turns: ReadonlyArray<SessionTurn>): string[] {
 interface MaybeCacheTurn extends SessionTurn {
   cache_read?: number | null;
   cache_create?: number | null;
-  cost_usd?: number | null;
 }
 
 export function SessionSummaryHeader({ sessionId, turns }: Props) {
   const turnCount = turns.length;
   let totalTokens = 0;
-  let totalCost = 0;
-  let anyCost = false;
   for (const raw of turns) {
     const t = raw as MaybeCacheTurn;
     totalTokens += additiveTokenTotal({
@@ -42,10 +39,6 @@ export function SessionSummaryHeader({ sessionId, turns }: Props) {
       output: Number(t.output) || 0,
       cache_create: Number(t.cache_create) || 0,
     });
-    if (t.cost_usd != null && Number.isFinite(Number(t.cost_usd))) {
-      anyCost = true;
-      totalCost += Number(t.cost_usd);
-    }
   }
   const models = topModels(turns);
 
@@ -77,17 +70,12 @@ export function SessionSummaryHeader({ sessionId, turns }: Props) {
           ) : null}
         </div>
 
-        <dl className="grid grid-cols-3 gap-6 sm:gap-8">
+        <dl className="grid grid-cols-2 gap-6 sm:gap-8">
           <Stat label="Turns" value={String(turnCount)} testid="stat-turns" />
           <Stat
             label="Total tokens"
             value={formatCompact(totalTokens)}
             testid="stat-total-tokens"
-          />
-          <Stat
-            label="Est. cost"
-            value={anyCost ? formatUsd(totalCost) : "—"}
-            testid="stat-cost"
           />
         </dl>
       </CardContent>

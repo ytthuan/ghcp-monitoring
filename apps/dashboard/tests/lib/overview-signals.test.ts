@@ -7,27 +7,47 @@ import {
   type OverviewSignalInput,
 } from "../../app/lib/overview-signals";
 
-function baseInput(over: Partial<OverviewSignalInput> = {}): OverviewSignalInput {
-  return {
-    totals: { calls: 100, copilot_cost: 50, copilot_cost_calls: 100 },
-    cost: { total: 12.34, unknownModels: 0 },
+type OverviewSignalOverrides = Omit<
+  Partial<OverviewSignalInput>,
+  "latency" | "totals"
+> & {
+  latency?: Partial<OverviewSignalInput["latency"]>;
+  totals?: Partial<OverviewSignalInput["totals"]>;
+};
+
+function baseInput(over: OverviewSignalOverrides = {}): OverviewSignalInput {
+  const base: OverviewSignalInput = {
+    totals: {
+      calls: 100,
+      copilot_cost: 50,
+      copilot_cost_calls: 100,
+      aiu: 15_531,
+      aiu_calls: 100,
+    },
     cacheHitRatio: 0.8,
     inputTokens: 1_000_000,
     cacheReadTokens: 800_000,
     latency: { p50: 1_000, p90: 2_000, p99: 4_000, calls: 100 },
-    cacheSavings: { coverage: 1, totalCacheRead: 800_000 },
     traceErrors: 0,
     freshness: { lastSpanAt: "2026-06-06T00:00:00Z", secondsSinceLastSpan: 10, spansLast5m: 42 },
     revealActive: false,
+  };
+
+  return {
+    ...base,
     ...over,
+    totals: { ...base.totals, ...over.totals },
+    latency: { ...base.latency, ...over.latency },
   };
 }
 
 describe("overview signals — command strip", () => {
-  test("reports live ingest, complete pricing, redacted content when healthy", () => {
+  test("reports live ingest, full AIU metering, redacted content when healthy", () => {
     const strip = deriveCommandStrip(baseInput());
     expect(strip.ingest.state).toBe("live");
-    expect(strip.pricing.ok).toBe(true);
+    expect(strip.metering.ok).toBe(true);
+    expect(strip.metering.label).toBe("Fully metered");
+    expect(strip.metering.detail).toContain("github.copilot.nano_aiu");
     expect(strip.reveal.revealed).toBe(false);
     expect(strip.warnings).toBe(0);
   });
@@ -53,10 +73,10 @@ describe("overview signals — command strip", () => {
     expect(strip.ingest.state).toBe("nodata");
   });
 
-  test("surfaces unpriced-model count in the pricing cell", () => {
-    const strip = deriveCommandStrip(baseInput({ cost: { total: 5, unknownModels: 3 } }));
-    expect(strip.pricing.ok).toBe(false);
-    expect(strip.pricing.label).toContain("3");
+  test("surfaces unmetered AIU count in the metering cell", () => {
+    const strip = deriveCommandStrip(baseInput({ totals: { aiu_calls: 97 } }));
+    expect(strip.metering.ok).toBe(false);
+    expect(strip.metering.label).toBe("3 unmetered");
   });
 });
 
@@ -78,9 +98,27 @@ describe("overview signals — action queue", () => {
     expect(items.find((i) => i.id === "cache-low")?.severity).toBe("info");
   });
 
-  test("unknown pricing yields a cost-undercount warning", () => {
-    const items = deriveActionItems(baseInput({ cost: { total: 9, unknownModels: 2 } }));
-    expect(items.find((i) => i.id === "pricing-unknown")?.severity).toBe("warning");
+  test("unmetered AIU coverage yields a metered-spend undercount warning", () => {
+    const items = deriveActionItems(baseInput({ totals: { aiu: 1_234.56, aiu_calls: 98 } }));
+    const aiu = items.find((i) => i.id === "aiu-uncovered");
+    expect(aiu?.severity).toBe("warning");
+    expect(aiu?.evidence).toContain("github.copilot.nano_aiu");
+    expect(aiu?.evidence).toContain("1,234.56");
+  });
+
+  test("does not flag AIU coverage when there are no calls", () => {
+    const items = deriveActionItems(
+      baseInput({
+        totals: {
+          calls: 0,
+          copilot_cost: 0,
+          copilot_cost_calls: 0,
+          aiu: 0,
+          aiu_calls: 0,
+        },
+      }),
+    );
+    expect(items.find((i) => i.id === "aiu-uncovered")).toBeUndefined();
   });
 
   test("high p99 latency is flagged", () => {
@@ -113,7 +151,7 @@ describe("overview signals — action queue", () => {
   test("items are sorted critical → warning → info", () => {
     const items = deriveActionItems(
       baseInput({
-        cost: { total: 9, unknownModels: 1 }, // warning
+        totals: { aiu_calls: 99 }, // warning
         cacheHitRatio: 0.4, // info
         revealActive: true, // info
         freshness: { lastSpanAt: null, secondsSinceLastSpan: null, spansLast5m: 0 }, // critical

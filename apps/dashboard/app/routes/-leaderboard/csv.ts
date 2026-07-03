@@ -3,9 +3,9 @@
  * sensitive prompt/response/tool-arg/tool-result fields by skipping any
  * cell that looks redacted or contains those substrings.
  *
- * Allowlist note: numeric breakdown columns emitted by the /models export —
- * `cost_input`, `cost_output`, `cost_cache_read`, `cost_cache_create` — are
- * pure numbers (USD floats) with no message/tool content; they bypass the
+ * Allowlist note: numeric metric columns emitted by the /models export —
+ * `aiu` (metered GitHub AI Units) and `copilot_cost` (AI credits) — are
+ * pure numbers with no message/tool content; they bypass the
  * SENSITIVE_RE scrub by virtue of being typed `number` (see `safeCell`).
  * Do NOT widen SENSITIVE_RE for these columns.
  */

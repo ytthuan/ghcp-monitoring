@@ -59,8 +59,7 @@ import {
   formatNumber,
   formatMs,
   formatPct,
-  formatUsd,
-  formatUsdExact,
+  formatAiu,
 } from "~/lib/format";
 import {
   additiveTokenTotal,
@@ -68,8 +67,8 @@ import {
   freshInputTokens,
   normalizeCacheReadTokens,
 } from "~/lib/token-math";
-import { InternalModelBadge } from "~/components/data/InternalModelBadge";
 import { FiltersSchema } from "~/lib/types";
+
 import { getFreshness, type FreshnessStats } from "~/server/queries/freshness";
 import { isRevealActive } from "~/components/layout/RevealBanner";
 import {
@@ -154,7 +153,6 @@ const fetchOverview = createServerFn({ method: "POST" })
         count: insights.sessionDepth.count,
         avgCallsPerSession: insights.sessionDepth.avgCalls,
       },
-      cost: insights.cost,
       insights,
     };
   });
@@ -214,16 +212,13 @@ function OverviewPage() {
       calls: o.totals.calls,
       copilot_cost: o.totals.copilot_cost,
       copilot_cost_calls: o.totals.copilot_cost_calls,
+      aiu: o.totals.aiu,
+      aiu_calls: o.totals.aiu_calls,
     },
-    cost: { total: o.cost.total, unknownModels: o.cost.unknownModels },
     cacheHitRatio: o.cache.hitRatio,
     inputTokens: o.cache.totalInput,
     cacheReadTokens: o.cache.totalRead,
     latency: o.latency,
-    cacheSavings: {
-      coverage: o.insights.cacheSavings.coverage,
-      totalCacheRead: o.insights.cacheSavings.totalCacheRead,
-    },
     traceErrors: o.insights.traceShape.largest.reduce((s, t) => s + t.errors, 0),
     freshness: lastIso
       ? {
@@ -256,9 +251,9 @@ function OverviewPage() {
         data-anchor-section="tokens"
       >
         <CommandStrip strip={strip} lastSpanLabel={lastSpanLabel} storageOk />
-        <Section1 totals={o.totals} cost={o.cost} />
+        <Section1 totals={o.totals} />
         <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.65fr)_minmax(300px,0.85fr)]">
-          <PrimaryTimelineCard data={tokenCostSeries} tz={tz} totalCost={o.cost.total} />
+          <PrimaryTimelineCard data={tokenCostSeries} tz={tz} totalAiu={o.totals.aiu} />
           <ActionQueueCard items={actionItems} />
         </div>
       </section>
@@ -274,7 +269,7 @@ function OverviewPage() {
           description="The fastest read on what is expensive, what is cached, and what is slow."
         />
         <Section3 byModel={o.byModel} cache={o.cache} latency={o.latency} />
-        <MiniMetricRow totals={o.totals} cost={o.cost} insights={o.insights} />
+        <MiniMetricRow totals={o.totals} insights={o.insights} />
         <TokenCostCockpit insights={o.insights} tz={tz} />
         <Section4 tools={o.tools} finish={o.finish} sessions={o.sessions} />
         <ModelEconomicsCockpit insights={o.insights} />
@@ -332,11 +327,9 @@ function tokenMixValue(insights: OverviewInsights, name: string): number {
 
 function MiniMetricRow({
   totals,
-  cost,
   insights,
 }: {
   totals: OverviewData["totals"];
-  cost: OverviewData["cost"];
   insights: OverviewData["insights"];
 }) {
   const tokens = additiveTokenTotal({
@@ -347,7 +340,7 @@ function MiniMetricRow({
   const tokensPerCall = totals.calls > 0 ? tokens / totals.calls : 0;
   const outputInput = totals.input > 0 ? totals.output / totals.input : 0;
   const cacheRatio = cacheHitRatio(totals.input, totals.cache_read);
-  const costPerCall = totals.calls > 0 ? cost.total / totals.calls : 0;
+  const aiuPerCall = totals.calls > 0 ? totals.aiu / totals.calls : 0;
   return (
     <div
       className="grid grid-cols-2 gap-3 lg:grid-cols-5"
@@ -369,9 +362,9 @@ function MiniMetricRow({
         hint="cache_read / prompt input"
       />
       <MiniMetric
-        label="Cost / call"
-        value={formatUsd(costPerCall)}
-        hint={`${cost.unknownModels} unknown priced model${cost.unknownModels === 1 ? "" : "s"}`}
+        label="AI Units / call"
+        value={formatAiu(aiuPerCall)}
+        hint={`${formatCompact(totals.aiu_calls)}/${formatCompact(totals.calls)} metered`}
       />
       <MiniMetric
         label="Trace p90"
@@ -412,37 +405,37 @@ function buildTokenCostSeries(
   trend: OverviewData["trend"],
   costTrend: OverviewData["insights"]["costTrend"],
 ): TokenCostPoint[] {
-  const costByBucket = new Map(costTrend.map((c) => [c.bucket, c.cost]));
+  const costByBucket = new Map(costTrend.map((c) => [c.bucket, c.aiu]));
   return trend.map((t) => ({
     bucket: t.bucket,
     fresh_input: freshInputTokens(t.input, t.cache_read),
     cache_read: normalizeCacheReadTokens(t.input, t.cache_read),
     output: t.output,
     cache_create: t.cache_create,
-    cost: Number((costByBucket.get(t.bucket) ?? 0).toFixed(4)),
+    aiu: Number((costByBucket.get(t.bucket) ?? 0).toFixed(4)),
   }));
 }
 
 function PrimaryTimelineCard({
   data,
   tz,
-  totalCost,
+  totalAiu,
 }: {
   data: TokenCostPoint[];
   tz: string;
-  totalCost: number;
+  totalAiu: number;
 }) {
   return (
     <Card data-testid="overview-trend">
       <CardHeader className="flex-row items-start justify-between gap-4 space-y-0">
         <div className="space-y-1">
-          <CardTitle>Token &amp; cost timeline</CardTitle>
+          <CardTitle>Token &amp; AI Units timeline</CardTitle>
           <CardDescription>
-            Stacked token volume with estimated spend overlaid — one story from
-            usage to cost.
+            Stacked token volume with metered AI Units overlaid — one story from
+            usage to spend.
           </CardDescription>
           <div className="text-sm font-medium tabular-nums text-foreground">
-            {formatUsd(totalCost)} estimated this window
+            {formatAiu(totalAiu)} AI Units metered this window
           </div>
         </div>
         <Link
@@ -639,10 +632,8 @@ function InsightCard({
 
 function Section1({
   totals,
-  cost,
 }: {
   totals: OverviewData["totals"];
-  cost: OverviewData["cost"];
 }) {
   return (
     <div
@@ -653,7 +644,16 @@ function Section1({
         label="Σ Input tokens"
         numericValue={totals.input}
         format={formatCompact}
-        tooltip={NUM_FULL.format(totals.input)}
+        tooltip={
+          totals.agent_input > 0
+            ? `Counts distinct chat API calls only. invoke_agent wrapper spans re-report the sum of their child chat tokens, so including them (gross ≈ ${formatCompact(totals.input + totals.agent_input)}) would double-count ~2×. Cache-read tokens are a subset of input, not additional.`
+            : NUM_FULL.format(totals.input)
+        }
+        hint={
+          totals.agent_input > 0
+            ? `de-duplicated · +${formatCompact(totals.agent_input)} agent-wrapper tokens excluded`
+            : undefined
+        }
         icon={ArrowDownToLine}
         accent="hsl(var(--chart-1))"
         index={0}
@@ -707,16 +707,28 @@ function Section1({
           }}
         />
         <CardHeader className="flex-row items-center justify-between space-y-0 pb-2">
-          <CardTitle>Estimated cost</CardTitle>
-          <DollarSign
+          <CardTitle>AI Units (metered)</CardTitle>
+          <Gauge
             className="h-4 w-4 shrink-0 text-muted-foreground/60 transition-colors group-hover:text-foreground"
             aria-hidden
           />
         </CardHeader>
         <CardContent>
-          <div className="truncate text-2xl font-semibold tabular-nums">
-            <AnimatedNumber value={cost.total} format={formatUsd} />
+          <div
+            className="truncate text-2xl font-semibold tabular-nums"
+            title={`Metered GitHub AI Units (github.copilot.nano_aiu). Reported on ${NUM_FULL.format(totals.aiu_calls)} of ${NUM_FULL.format(totals.calls)} chat calls.`}
+          >
+            <AnimatedNumber value={totals.aiu} format={formatAiu} />
+            <span className="ml-1 text-sm font-normal text-muted-foreground">
+              AIU
+            </span>
           </div>
+          {totals.aiu_calls < totals.calls ? (
+            <p className="mt-1 text-[11px] leading-snug text-muted-foreground">
+              {formatCompact(totals.aiu_calls)}/{formatCompact(totals.calls)}{" "}
+              calls metered
+            </p>
+          ) : null}
         </CardContent>
       </Card>
       <Card
@@ -814,7 +826,7 @@ function TopModelsCard({ byModel }: { byModel: OverviewData["byModel"] }) {
                 <th className="py-1 pr-2 text-right font-normal">Calls</th>
                 <th className="py-1 pr-2 text-right font-normal">In</th>
                 <th className="py-1 pr-2 text-right font-normal">Out</th>
-                <th className="py-1 text-right font-normal">Est. $</th>
+                <th className="py-1 text-right font-normal">AIU</th>
               </tr>
             </thead>
             <tbody>
@@ -839,7 +851,7 @@ function TopModelsCard({ byModel }: { byModel: OverviewData["byModel"] }) {
                     {formatCompact(row.output)}
                   </td>
                   <td className="py-1 text-right">
-                    {formatUsd(row.cost)}
+                    {formatAiu(row.aiu)}
                   </td>
                 </tr>
               ))}
@@ -1098,7 +1110,7 @@ function TokenCostCockpit({
 }) {
   const costTrend = insights.costTrend.map((row) => ({
     bucket: row.bucket,
-    cost: Number(row.cost.toFixed(4)),
+    aiu: Number(row.aiu.toFixed(4)),
   }));
   const rawInput = tokenMixValue(insights, "input");
   const cacheRead = tokenMixValue(insights, "cache_read");
@@ -1109,7 +1121,7 @@ function TokenCostCockpit({
     { name: "Cache create", value: tokenMixValue(insights, "cache_create") },
     { name: "Reasoning", value: tokenMixValue(insights, "reasoning") },
   ].filter((row) => row.value > 0);
-  const totalCost = costTrend.reduce((s, r) => s + r.cost, 0);
+  const totalAiu = costTrend.reduce((s, r) => s + r.aiu, 0);
   const totalTokens = tokenMix.reduce((s, r) => s + r.value, 0);
   const latestCacheRatioPct = insights.cacheRatioTrend.at(-1)?.value ?? 0;
   return (
@@ -1120,19 +1132,19 @@ function TokenCostCockpit({
       />
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.3fr)_minmax(280px,0.7fr)]">
         <InsightCard
-          title="Estimated cost trend"
-          description="Per-bucket cost using request/response model pricing and cache rates."
+          title="AI Units trend"
+          description="Metered GitHub AI Units (github.copilot.nano_aiu) per bucket."
           eyebrow="Selected window"
-          stat={`${formatUsd(totalCost)} total`}
+          stat={`${formatAiu(totalAiu)} AI Units`}
           linkTo="/trends"
         >
           {costTrend.length === 0 ? (
             <EmptyState
-              title="No cost samples in this window"
-              description="Widen the time range or clear filters to see the cost trend."
+              title="No AI Units in this window"
+              description="Widen the time range or clear filters to see the AI Units trend."
             />
           ) : (
-            <AreaStacked data={costTrend} keys={["cost"]} tz={tz} />
+            <AreaStacked data={costTrend} keys={["aiu"]} tz={tz} />
           )}
         </InsightCard>
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-1">
@@ -1198,12 +1210,12 @@ function ModelEconomicsCockpit({
     model: row.model,
     tokens: row.tokens,
   }));
-  const costShare = insights.modelCostShare.map((row) => ({
+  const costShare = insights.modelAiuShare.map((row) => ({
     model: row.model,
-    cost: Number(row.cost.toFixed(4)),
+    aiu: Number(row.aiu.toFixed(4)),
   }));
   const topModel = modelBars[0];
-  const totalKnownCost = costShare.reduce((s, r) => s + r.cost, 0);
+  const totalKnownCost = costShare.reduce((s, r) => s + r.aiu, 0);
   return (
     <section className="space-y-3" data-testid="overview-model-economics">
       <SectionHeading
@@ -1236,16 +1248,16 @@ function ModelEconomicsCockpit({
           )}
         </InsightCard>
         <InsightCard
-          title="Model cost share"
-          description="Known-price models only."
-          eyebrow="By spend"
-          stat={`${formatUsd(totalKnownCost)} priced`}
+          title="Model AI Units share"
+          description="Metered AI Units by model."
+          eyebrow="By AI Units"
+          stat={`${formatAiu(totalKnownCost)} AI Units`}
           linkTo="/models"
         >
           {costShare.length === 0 ? (
             <EmptyState
-              title="No priced model rows"
-              description="No priced model rows in this window — pricing may be missing for the active models."
+              title="No metered model rows"
+              description="No models reported AI Units in this window — github.copilot.nano_aiu may be absent."
             />
           ) : (
             <ModelCostBars rows={costShare} />
@@ -1253,7 +1265,7 @@ function ModelEconomicsCockpit({
         </InsightCard>
         <InsightCard
           title="Efficiency table"
-          description="Avg tokens and cost per call, with p90 latency."
+          description="Avg tokens and AI Units per call, with p90 latency."
           eyebrow="Top 6"
           linkTo="/models"
         >
@@ -1277,30 +1289,18 @@ function CostDecompositionCard({
 }: {
   rows: OverviewData["insights"]["modelEconomics"];
 }) {
-  const sorted = [...rows].sort((a, b) => (b.cost ?? 0) - (a.cost ?? 0));
-  if (sorted.length === 0) {
-    return (
-      <Card data-testid="overview-cost-decomposition">
-        <CardHeader>
-          <CardTitle>Cost decomposition by model</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <EmptyState
-            title="No cost samples in this window"
-            description="Cost decomposition fills in once at least one priced model has traffic."
-          />
-        </CardContent>
-      </Card>
-    );
-  }
+  const bars = [...rows]
+    .map((r) => ({ model: r.model, aiu: r.aiu }))
+    .filter((r) => r.aiu > 0)
+    .sort((a, b) => b.aiu - a.aiu);
   return (
     <Card data-testid="overview-cost-decomposition">
       <CardHeader className="flex flex-row items-center justify-between">
         <div>
-          <CardTitle>Cost decomposition by model</CardTitle>
+          <CardTitle>AI Units by model</CardTitle>
           <CardDescription>
-            Per-model spend split into input · output · cache read · cache create.
-            Internal Copilot models render Included with a disclosure tooltip.
+            Metered GitHub AI Units (github.copilot.nano_aiu) per model. AI Units
+            are a single scalar per call — there is no per-token-bucket split.
           </CardDescription>
         </div>
         <Link
@@ -1311,87 +1311,17 @@ function CostDecompositionCard({
           See all <ArrowUpRight className="inline h-3 w-3" />
         </Link>
       </CardHeader>
-      <CardContent className="overflow-x-auto">
-        <table className="w-full text-sm tabular-nums">
-          <thead className="text-left text-muted-foreground">
-            <tr>
-              <th className="py-1 pr-3 font-normal">Model</th>
-              <th className="py-1 pr-3 font-normal text-right">Requests</th>
-              <th className="py-1 pr-3 font-normal text-right">Total</th>
-              <th className="py-1 pr-3 font-normal text-right">Input</th>
-              <th className="py-1 pr-3 font-normal text-right">Output</th>
-              <th className="py-1 pr-3 font-normal text-right">Cache read</th>
-              <th className="py-1 pr-3 font-normal text-right">Cache create</th>
-            </tr>
-          </thead>
-          <tbody>
-            {sorted.map((r) => (
-              <tr key={r.model} className="border-t">
-                <td className="py-1 pr-3">
-                  <div className="flex items-center gap-2">
-                    <span className="truncate font-mono" title={r.model}>
-                      {r.model}
-                    </span>
-                    <InternalModelBadge model={r.model} variant="pill" />
-                  </div>
-                </td>
-                <td className="py-1 pr-3 text-right">{formatNumber(r.calls)}</td>
-                <td
-                  className="py-1 pr-3 text-right"
-                  title={formatUsdExact(r.cost)}
-                >
-                  {formatUsd(r.cost)}
-                </td>
-                <CostSplitCell
-                  tokens={r.input}
-                  cost={r.cost_input}
-                  isInternal={r.is_internal}
-                />
-                <CostSplitCell
-                  tokens={r.output}
-                  cost={r.cost_output}
-                  isInternal={r.is_internal}
-                />
-                <CostSplitCell
-                  tokens={r.cache_read}
-                  cost={r.cost_cache_read}
-                  isInternal={r.is_internal}
-                />
-                <CostSplitCell
-                  tokens={r.cache_create}
-                  cost={r.cost_cache_create}
-                  isInternal={r.is_internal}
-                />
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <CardContent>
+        {bars.length === 0 ? (
+          <EmptyState
+            title="No metered AI Units in this window"
+            description="This card fills in once at least one model reports github.copilot.nano_aiu."
+          />
+        ) : (
+          <ModelCostBars rows={bars} />
+        )}
       </CardContent>
     </Card>
-  );
-}
-
-function CostSplitCell({
-  tokens,
-  cost,
-  isInternal,
-}: {
-  tokens: number;
-  cost: number | null;
-  isInternal: boolean;
-}) {
-  return (
-    <td className="py-1 pr-3 text-right">
-      <div className="flex flex-col items-end leading-tight">
-        <span>{formatNumber(tokens)}</span>
-        <span
-          className="text-[11px] text-muted-foreground"
-          title={cost == null ? undefined : formatUsdExact(cost)}
-        >
-          {isInternal ? "Included" : formatUsd(cost)}
-        </span>
-      </div>
-    </td>
   );
 }
 
@@ -1409,7 +1339,6 @@ function CachePerformanceCockpit({
     { label: "Cache read", value: cacheRead, color: "hsl(var(--chart-3))" },
     { label: "Cache create", value: cacheCreate, color: "hsl(var(--chart-4))" },
   ].filter((row) => row.value > 0);
-  const savingsKnown = insights.cacheSavings.coverage >= 0.8;
   const cacheHit = cacheHitRatio(input, cacheRead);
   return (
     <section className="space-y-3" data-testid="overview-performance-cockpit">
@@ -1417,7 +1346,7 @@ function CachePerformanceCockpit({
         title="Cache + performance cockpit"
         description="Prompt cache economics, chat latency, TTFT, first-chunk, and trace shape."
       />
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4">
         <InsightCard
           title="Cache accounting"
           description="Prompt tokens split into fresh, cache read, and cache write."
@@ -1433,20 +1362,6 @@ function CachePerformanceCockpit({
           ) : (
             <StackedTokenBar segments={cacheComposition} className="pt-2" />
           )}
-        </InsightCard>
-        <InsightCard
-          title="Estimated cache savings"
-          description="Only shown when explicit cache pricing is known."
-          eyebrow="Known pricing"
-          linkTo="/cache"
-        >
-          <div className="text-3xl font-semibold tabular-nums">
-            {savingsKnown ? formatUsd(insights.cacheSavings.savings) : "—"}
-          </div>
-          <p className="mt-2 text-xs text-muted-foreground">
-            {formatPct(insights.cacheSavings.coverage)} of cache-read tokens have
-            explicit cache discount pricing.
-          </p>
         </InsightCard>
       </div>
       <div
@@ -1818,7 +1733,7 @@ function CompactModelTable({
             <th className="py-1 pr-2 font-normal">Model</th>
             <th className="py-1 pr-2 text-right font-normal">Calls</th>
             <th className="py-1 pr-2 text-right font-normal">Tok/call</th>
-            <th className="py-1 pr-2 text-right font-normal">$/call</th>
+            <th className="py-1 pr-2 text-right font-normal">AIU/call</th>
             <th className="py-1 text-right font-normal">p90</th>
           </tr>
         </thead>
@@ -1833,7 +1748,7 @@ function CompactModelTable({
                 {formatCompact(row.tokens_per_call)}
               </td>
               <td className="py-1 pr-2 text-right">
-                {formatUsd(row.cost_per_call)}
+                {formatAiu(row.aiu_per_call)}
               </td>
               <td className="py-1 text-right">{formatMs(row.p90_ms)}</td>
             </tr>

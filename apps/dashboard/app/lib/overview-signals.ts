@@ -7,7 +7,7 @@
  * explicit evidence string with the underlying numbers, so the operator can
  * judge severity rather than trusting an opaque rule.
  */
-import { formatCompact, formatMs, formatPct, formatUsd } from "./format";
+import { formatAiu, formatCompact, formatMs, formatPct } from "./format";
 
 /** Routes the action queue / command strip can deep-link into. */
 export type DetailRoute =
@@ -46,14 +46,16 @@ export interface OverviewSignalInput {
     calls: number;
     copilot_cost: number;
     copilot_cost_calls: number;
+    // Metered AI Units total + how many chat calls carried nano_aiu, so the
+    // strip/queue can report AI Units coverage honestly.
+    aiu: number;
+    aiu_calls: number;
   };
-  cost: { total: number; unknownModels: number };
   /** Already-normalized cache_read / input ratio (0..1). */
   cacheHitRatio: number;
   inputTokens: number;
   cacheReadTokens: number;
   latency: { p50: number; p90: number; p99: number; calls: number };
-  cacheSavings: { coverage: number; totalCacheRead: number };
   traceErrors: number;
   freshness: FreshnessInput | null;
   revealActive: boolean;
@@ -75,8 +77,6 @@ export const THRESHOLDS = {
   ingestStaleSec: 900,
   /** Seconds since last span at/above this → "recent" (amber) ingest. */
   ingestRecentSec: 120,
-  /** Cache-savings coverage below this is reported as partial. */
-  savingsCoverageMin: 0.8,
 } as const;
 
 export interface CommandStripState {
@@ -85,7 +85,7 @@ export interface CommandStripState {
     label: string;
     detail: string;
   };
-  pricing: {
+  metering: {
     ok: boolean;
     label: string;
     detail: string;
@@ -135,8 +135,11 @@ export function deriveCommandStrip(input: OverviewSignalInput): CommandStripStat
       ? "No spans ingested yet"
       : `Last span ${relativeAge(secs)} · ${formatCompact(spans5m)} in 5m`;
 
-  const unpriced = input.cost.unknownModels;
-  const pricingOk = unpriced === 0;
+  const unmetered = Math.max(
+    0,
+    input.totals.calls - input.totals.aiu_calls,
+  );
+  const meteringOk = unmetered === 0;
 
   const warnings = deriveActionItems(input).filter(
     (a) => a.severity === "warning" || a.severity === "critical",
@@ -144,12 +147,12 @@ export function deriveCommandStrip(input: OverviewSignalInput): CommandStripStat
 
   return {
     ingest: { state, label: ingestLabel, detail: ingestDetail },
-    pricing: {
-      ok: pricingOk,
-      label: pricingOk ? "Pricing complete" : `${unpriced} unpriced`,
-      detail: pricingOk
-        ? "All active models have known pricing"
-        : `${unpriced} model${unpriced === 1 ? "" : "s"} lack pricing — cost is an undercount`,
+    metering: {
+      ok: meteringOk,
+      label: meteringOk ? "Fully metered" : `${unmetered} unmetered`,
+      detail: meteringOk
+        ? "All chat calls report metered AI Units (github.copilot.nano_aiu)"
+        : `${unmetered} chat call${unmetered === 1 ? "" : "s"} lack AI Units — metered spend is an undercount`,
     },
     reveal: {
       revealed: input.revealActive,
@@ -203,15 +206,21 @@ export function deriveActionItems(input: OverviewSignalInput): ActionItem[] {
     });
   }
 
-  // 2. Unknown model pricing → cost undercount.
-  if (input.cost.unknownModels > 0) {
+  // 2. AI Units coverage → metered-cost undercount.
+  const unmeteredCalls = Math.max(
+    0,
+    input.totals.calls - input.totals.aiu_calls,
+  );
+  if (input.totals.calls > 0 && unmeteredCalls > 0) {
     items.push({
-      id: "pricing-unknown",
+      id: "aiu-uncovered",
       severity: "warning",
-      title: "Some models have no pricing",
-      evidence: `${input.cost.unknownModels} model${
-        input.cost.unknownModels === 1 ? "" : "s"
-      } lack pricing — estimated cost (${formatUsd(input.cost.total)}) is a lower bound.`,
+      title: "Some calls have no metered AI Units",
+      evidence: `${formatCompact(unmeteredCalls)}/${formatCompact(
+        input.totals.calls,
+      )} chat calls lack github.copilot.nano_aiu — metered AI Units (${formatAiu(
+        input.totals.aiu,
+      )}) is a lower bound.`,
       to: "/models",
     });
   }
@@ -275,23 +284,7 @@ export function deriveActionItems(input: OverviewSignalInput): ActionItem[] {
     });
   }
 
-  // 6. Partial cache-savings pricing coverage.
-  if (
-    input.cacheSavings.totalCacheRead > 0 &&
-    input.cacheSavings.coverage < THRESHOLDS.savingsCoverageMin
-  ) {
-    items.push({
-      id: "savings-coverage",
-      severity: "info",
-      title: "Cache savings estimate is partial",
-      evidence: `Only ${formatPct(
-        input.cacheSavings.coverage,
-      )} of cache-read tokens have explicit cache pricing.`,
-      to: "/cache",
-    });
-  }
-
-  // 7. Copilot AI-credit coverage gap.
+  // 6. Copilot AI-credit coverage gap.
   if (
     input.totals.calls > 0 &&
     input.totals.copilot_cost_calls < input.totals.calls

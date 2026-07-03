@@ -6,6 +6,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Boxes, Download, Search } from "lucide-react";
 import { useFilters } from "~/lib/use-filters";
 import { BarHorizontal } from "~/components/charts/BarHorizontal";
+import { ModelCostBars } from "~/components/overview/ModelCostBars";
 import {
   Card,
   CardContent,
@@ -24,10 +25,9 @@ import { Button } from "~/components/ui/button";
 import { TableSkeleton } from "~/components/layout/Skeletons";
 import { EmptyState } from "~/components/layout/EmptyState";
 import { FormatCell } from "~/components/data/FormatCell";
-import { CostCell } from "~/components/data/CostCell";
 import { InternalModelBadge } from "~/components/data/InternalModelBadge";
-import { formatCredits, formatNumber, formatUsd, formatUsdExact } from "~/lib/format";
-import { additiveTokenTotal, freshInputTokens } from "~/lib/token-math";
+import { formatAiu, formatCredits } from "~/lib/format";
+import { additiveTokenTotal } from "~/lib/token-math";
 import { FiltersSchema, type Filters, type ModelRow } from "~/lib/types";
 import { cn } from "~/lib/utils";
 import { useKeyboardRowNav } from "./-leaderboard/useKeyboardRowNav";
@@ -55,6 +55,7 @@ type ModelKey =
   | "cache_read"
   | "cache_create"
   | "tokens"
+  | "aiu"
   | "copilot_cost";
 
 const COLS = 9;
@@ -138,34 +139,15 @@ function ModelsPage() {
       }));
   }, [rows]);
 
-  const decomposition = useMemo(() => {
-    return rows
-      .slice()
-      .sort((a, b) => {
-        const at =
-          (a.cost_input ?? 0) +
-          (a.cost_output ?? 0) +
-          (a.cost_cache_read ?? 0) +
-          (a.cost_cache_create ?? 0);
-        const bt =
-          (b.cost_input ?? 0) +
-          (b.cost_output ?? 0) +
-          (b.cost_cache_read ?? 0) +
-          (b.cost_cache_create ?? 0);
-        if (bt !== at) return bt - at;
-        return (
-          additiveTokenTotal({
-            input: b.input,
-            output: b.output,
-            cache_create: b.cache_create,
-          }) -
-          additiveTokenTotal({
-            input: a.input,
-            output: a.output,
-            cache_create: a.cache_create,
-          })
-        );
-      })
+  const aiuByModel = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const r of rows) {
+      map.set(r.response_model, (map.get(r.response_model) ?? 0) + r.aiu);
+    }
+    return [...map.entries()]
+      .map(([model, aiu]) => ({ model, aiu }))
+      .filter((r) => r.aiu > 0)
+      .sort((a, b) => b.aiu - a.aiu)
       .slice(0, 25);
   }, [rows]);
 
@@ -181,10 +163,7 @@ function ModelsPage() {
         "cache_read",
         "cache_create",
         "tokens",
-        "cost_input",
-        "cost_output",
-        "cost_cache_read",
-        "cost_cache_create",
+        "aiu",
         "copilot_cost",
       ],
       sorted.map((r) => [
@@ -200,10 +179,7 @@ function ModelsPage() {
           output: r.output,
           cache_create: r.cache_create,
         }),
-        r.cost_input,
-        r.cost_output,
-        r.cost_cache_read,
-        r.cost_cache_create,
+        r.aiu,
         r.copilot_cost,
       ]),
     );
@@ -302,7 +278,15 @@ function ModelsPage() {
                       onClick={() => toggle("cache_create")}
                     />
                   </TableHead>
-                  <TableHead className="text-right">Est. cost</TableHead>
+                  <TableHead className="text-right">
+                    <SortHeader
+                      label="AI Units"
+                      align="right"
+                      active={sortKey === "aiu"}
+                      dir={sortDir}
+                      onClick={() => toggle("aiu")}
+                    />
+                  </TableHead>
                   <TableHead className="text-right">
                     <SortHeader
                       label="AI credits"
@@ -377,15 +361,15 @@ function ModelsPage() {
                         <TableCell className="text-right">
                           <FormatCell kind="number" value={r.cache_create} />
                         </TableCell>
-                        <TableCell className="text-right">
-                          <CostCell
-                            requestModel={r.request_model}
-                            responseModel={r.response_model}
-                            input={r.input}
-                            output={r.output}
-                            cache_read={r.cache_read}
-                            cache_create={r.cache_create}
-                          />
+                        <TableCell
+                          className="text-right tabular-nums"
+                          title="Metered GitHub AI Units (github.copilot.nano_aiu)"
+                        >
+                          {r.aiu > 0 ? (
+                            formatAiu(r.aiu)
+                          ) : (
+                            <span className="text-muted-foreground">—</span>
+                          )}
                         </TableCell>
                         <TableCell
                           className="text-right tabular-nums"
@@ -405,8 +389,9 @@ function ModelsPage() {
             </Table>
           </div>
           <p className="mt-3 text-xs text-muted-foreground">
-            † unknown-priced models are excluded from cost roll-ups. Add their
-            rate in <code>app/server/pricing.ts</code>.
+            † AI Units come from the metered <code>github.copilot.nano_aiu</code>{" "}
+            span attribute. Calls without it show “—” and are excluded from the
+            AI Units roll-up.
           </p>
         </CardContent>
       </Card>
@@ -417,122 +402,22 @@ function ModelsPage() {
             <div className="text-xs uppercase tracking-wide text-muted-foreground">
               Breakdown
             </div>
-            <CardTitle>Cost decomposition</CardTitle>
+            <CardTitle>AI Units by model</CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Metered GitHub AI Units per response model. AI Units are a single
+              scalar per call — there is no per-token-bucket split.
+            </p>
           </div>
         </CardHeader>
         <CardContent className="pt-0">
-          {decomposition.length === 0 ? (
+          {aiuByModel.length === 0 ? (
             <EmptyState
               icon={Boxes}
-              title="No model cost in this window"
-              description="Widen the time range or clear filters to see cost decomposition."
+              title="No metered AI Units in this window"
+              description="Widen the time range or clear filters to see AI Units by model."
             />
           ) : (
-            <div className="relative max-h-[60vh] overflow-auto rounded-md border">
-              <Table>
-                <TableHeader className="sticky top-0 z-10 bg-card shadow-[inset_0_-1px_0_hsl(var(--border))]">
-                  <TableRow>
-                    <TableHead>Model</TableHead>
-                    <TableHead className="text-right">Requests</TableHead>
-                    <TableHead className="text-right">Total</TableHead>
-                    <TableHead className="text-right">Input</TableHead>
-                    <TableHead className="text-right">Output</TableHead>
-                    <TableHead className="text-right">Cache read</TableHead>
-                    <TableHead className="text-right">Cache create</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {decomposition.map((r, i) => {
-                    const total =
-                      (r.cost_input ?? 0) +
-                      (r.cost_output ?? 0) +
-                      (r.cost_cache_read ?? 0) +
-                      (r.cost_cache_create ?? 0);
-                    const totalTokens = additiveTokenTotal({
-                      input: r.input,
-                      output: r.output,
-                      cache_create: r.cache_create,
-                    });
-                    const freshInput = freshInputTokens(r.input, r.cache_read);
-                    const renderCell = (
-                      tokens: number,
-                      cost: number | null,
-                    ) => {
-                      if (r.is_internal) {
-                        return (
-                          <div className="flex flex-col items-end">
-                            <span className="tabular-nums">
-                              {formatNumber(tokens)}
-                            </span>
-                            <span className="text-xs text-muted-foreground">
-                              Included
-                            </span>
-                          </div>
-                        );
-                      }
-                      return (
-                        <div
-                          className="flex flex-col items-end"
-                          title={cost == null ? undefined : formatUsdExact(cost)}
-                        >
-                          <span className="tabular-nums">
-                            {formatNumber(tokens)}
-                          </span>
-                          <span className="text-xs text-muted-foreground">
-                            {formatUsd(cost)}
-                          </span>
-                        </div>
-                      );
-                    };
-                    return (
-                      <TableRow
-                        key={`dc-${r.request_model}__${r.response_model}__${i}`}
-                      >
-                        <TableCell className="font-mono text-xs">
-                          <span className="inline-flex items-center gap-1.5">
-                            <span>{r.response_model}</span>
-                            <InternalModelBadge
-                              model={r.response_model}
-                              variant="pill"
-                            />
-                          </span>
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <FormatCell kind="number" value={r.calls} />
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <div
-                            className="flex flex-col items-end"
-                            title={
-                              r.is_internal ? undefined : formatUsdExact(total)
-                            }
-                          >
-                            <span className="tabular-nums">
-                              {formatNumber(totalTokens)}
-                            </span>
-                            <span className="text-xs text-muted-foreground">
-                              {r.is_internal ? "Included" : formatUsd(total)}
-                            </span>
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {renderCell(freshInput, r.cost_input)}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {renderCell(r.output, r.cost_output)}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {renderCell(r.cache_read, r.cost_cache_read)}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          {renderCell(r.cache_create, r.cost_cache_create)}
-                        </TableCell>
-                      </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
-            </div>
+            <ModelCostBars rows={aiuByModel} />
           )}
         </CardContent>
       </Card>

@@ -2,9 +2,9 @@ import { test, expect } from "@playwright/test";
 
 // The Home page is a command-center overview composed of:
 //   Tier 1 — command strip (status), KPI cards, then a primary evidence grid
-//            of the token+cost timeline (overview-trend) + action queue.
+//            of the token+AI Units timeline (overview-trend) + action queue.
 //   Tier 2 — Top models / Cache / Latency snapshot (3-up) + mini metrics.
-//   Tier 3 — deep cockpits: token+cost, model economics, cache+performance,
+//   Tier 3 — deep cockpits: token+AI Units, model economics, cache+performance,
 //            tools+agents, workload shape.
 //
 // All "View details →" links must propagate the current URL search/filters.
@@ -20,7 +20,7 @@ const HAS_DATA = async (page: import("@playwright/test").Page) => {
     .catch(() => false));
 };
 
-test("home overview renders KPI grid without noisy pricing metadata footer", async ({ page }) => {
+test("home overview renders KPI grid without noisy litellm pricing metadata", async ({ page }) => {
   await page.goto("/");
   await page.waitForLoadState("domcontentloaded");
 
@@ -44,19 +44,24 @@ test("home overview renders KPI grid without noisy pricing metadata footer", asy
 
   if (!(await HAS_DATA(page))) test.skip(true, "no data — skipping populated assertions");
 
-  // All 5 token/calls KPI labels render.
+  // All headline token/calls/spend KPI labels render.
   for (const label of [
     /Σ\s*Input tokens/i,
     /Σ\s*Output tokens/i,
     /Σ\s*Cache read tokens/i,
     /Σ\s*Cache create tokens/i,
     /Total calls/i,
-    /Estimated cost/i,
+    /AI Units \(metered\)/i,
+    /AI Credits \(GitHub\)/i,
   ]) {
     await expect(page.getByText(label).first()).toBeVisible();
   }
 
+  await expect(page.getByText(/Estimated cost/i)).toHaveCount(0);
   await expect(page.getByText(/Pricing from\s+litellm/i)).toHaveCount(0);
+  const commandStrip = page.getByTestId("overview-command-strip");
+  await expect(commandStrip).toContainText(/Metering/i);
+  await expect(commandStrip).not.toContainText(/Pricing/i);
   await expect(page.getByText(/1970-01-01/)).toHaveCount(0);
 });
 
@@ -68,6 +73,8 @@ test("home overview shows trend + 3-up + 3-up sections with details links", asyn
 
   // 9 panels total: 6 KPIs (one wrapper) + Trend + 3-up + 3-up cards.
   await expect(page.getByTestId("overview-kpis")).toBeVisible();
+  await expect(page.getByText(/Token & AI Units timeline/i).first()).toBeVisible();
+  await expect(page.getByText(/AI Units metered this window/i).first()).toBeVisible();
   for (const id of [
     "overview-trend",
     "overview-action-queue",
@@ -104,7 +111,9 @@ test("home insight cockpit adds safe deep-dive charts", async ({ page }) => {
   if (!(await HAS_DATA(page))) test.skip(true, "no data — insight cockpit empty");
 
   for (const label of [
-    /Token \+ cost runway/i,
+    /AI Units trend/i,
+    /Model AI Units share/i,
+    /AI Units by model/i,
     /Model economics/i,
     /Cache \+ performance cockpit/i,
     /Tools \+ agents cockpit/i,
@@ -113,6 +122,10 @@ test("home insight cockpit adds safe deep-dive charts", async ({ page }) => {
   ]) {
     await expect(page.getByText(label).first()).toBeVisible();
   }
+
+  await expect(page.getByText(/Estimated cost trend/i)).toHaveCount(0);
+  await expect(page.getByText(/Model cost share/i)).toHaveCount(0);
+  await expect(page.getByText(/Estimated cache savings/i)).toHaveCount(0);
 
   await expect(page.getByText(/Safe fields only/i).first()).toBeVisible();
   await expect(page.getByText(/gen_ai\.tool\.call\.arguments/i)).toHaveCount(0);

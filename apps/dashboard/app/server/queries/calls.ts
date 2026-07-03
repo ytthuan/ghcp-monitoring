@@ -27,6 +27,7 @@ interface CallProjectionRow {
   agent_name: string | number;
   conversation_id: string | number;
   copilot_cost: string | number;
+  nano_aiu: string | number;
 }
 
 export interface CallsArgs {
@@ -49,6 +50,7 @@ const SORTABLE: Record<string, string> = {
   agent_name: "agent_name",
   conversation_id: "conversation_id",
   copilot_cost: "copilot_cost",
+  aiu: "copilot_nano_aiu",
 };
 
 export async function getCalls(args: CallsArgs): Promise<CallsPage> {
@@ -83,7 +85,8 @@ export async function getCalls(args: CallsArgs): Promise<CallsPage> {
       coalesce(finish_reasons, '') AS finish_reasons,
       coalesce(agent_name, '')     AS agent_name,
       coalesce(session_id, '')     AS conversation_id,
-      copilot_cost                 AS copilot_cost
+      copilot_cost                 AS copilot_cost,
+      copilot_nano_aiu             AS nano_aiu
     ${baseFrom}
     ORDER BY ${sortCol} ${dir}
     LIMIT {limit:UInt32} OFFSET {offset:UInt32}
@@ -110,6 +113,7 @@ export async function getCalls(args: CallsArgs): Promise<CallsPage> {
       agent_name: String(r.agent_name ?? ""),
       conversation_id: String(r.conversation_id ?? ""),
       copilot_cost: Number(r.copilot_cost ?? 0),
+      aiu: Number(r.nano_aiu ?? 0) / 1e9,
     })),
   };
 }

@@ -71,6 +71,13 @@ function projectionSelect(where = ""): string {
       -- some spans, so keep a presence flag to report coverage honestly.
       toFloat64OrZero(SpanAttributes['github.copilot.cost']) AS copilot_cost,
       toUInt8(SpanAttributes['github.copilot.cost'] != '') AS copilot_cost_present,
+      -- GitHub metered AI Units, reported as nano-AIU (AIU * 1e9). Stored raw as
+      -- an integer; divide by 1e9 at query time. Presence flag mirrors
+      -- copilot_cost so coverage can be reported honestly. Keep these two columns
+      -- at the SAME position here and in createProjectionTable() — the MV and
+      -- backfill INSERT map columns positionally.
+      toUInt64OrZero(SpanAttributes['github.copilot.nano_aiu']) AS copilot_nano_aiu,
+      toUInt8(SpanAttributes['github.copilot.nano_aiu'] != '') AS copilot_nano_aiu_present,
       ResourceAttributes['enduser.id'] AS developer,
       ResourceAttributes['host.name'] AS machine
     FROM ${RAW_TRACES_TABLE}
@@ -124,6 +131,8 @@ async function createProjectionTable(): Promise<void> {
       first_chunk_ms Nullable(Float64),
       copilot_cost Float64,
       copilot_cost_present UInt8,
+      copilot_nano_aiu UInt64,
+      copilot_nano_aiu_present UInt8,
       developer String,
       machine String
     )
@@ -199,16 +208,17 @@ export async function ensureSpanProjection(): Promise<void> {
   if (ensureInFlight) return ensureInFlight;
 
   ensureInFlight = (async () => {
-    // Schema migration: if the projection predates the copilot_cost or the
-    // developer/machine columns, rebuild it from scratch. otel_traces is the
-    // complete source (same 90d TTL + identical min timestamp), so the
-    // drop+rebuild loses no data and backfills the new columns for every
-    // historical row losslessly — pre-wiring rows simply get empty
-    // developer/machine (correct, they were never attributed). Dropping the MV
-    // and table together avoids a stale MV definition.
+    // Schema migration: if the projection predates the copilot_cost, the
+    // copilot_nano_aiu, or the developer/machine columns, rebuild it from
+    // scratch. otel_traces is the complete source (same 90d TTL + identical min
+    // timestamp), so the drop+rebuild loses no data and backfills the new
+    // columns for every historical row losslessly — pre-wiring rows simply get
+    // empty developer/machine (correct, they were never attributed). Dropping
+    // the MV and table together avoids a stale MV definition.
     if (
       (await tableExists(DASHBOARD_SPANS_TABLE)) &&
       (!(await columnExists(DASHBOARD_SPANS_TABLE, "copilot_cost")) ||
+        !(await columnExists(DASHBOARD_SPANS_TABLE, "copilot_nano_aiu")) ||
         !(await columnExists(DASHBOARD_SPANS_TABLE, "developer")))
     ) {
       await command(`DROP VIEW IF EXISTS ${DASHBOARD_SPANS_MV}`);

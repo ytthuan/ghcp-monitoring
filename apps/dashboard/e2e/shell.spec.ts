@@ -44,9 +44,9 @@ test.describe("shell — command palette", () => {
 });
 
 test.describe("shell — sidebar collapse persistence", () => {
-  test.beforeEach((_fixtures, testInfo) => {
+  test.beforeEach(() => {
     test.skip(
-      testInfo.project.name !== "desktop-chromium",
+      test.info().project.name !== "desktop-chromium",
       "sidebar is desktop-only",
     );
   });
@@ -89,9 +89,12 @@ test.describe("shell — sidebar collapse persistence", () => {
 test.describe("shell — FilterBar range preset", () => {
   test("clicking Last 7d preset updates the URL and the trigger", async ({
     page,
-  }) => {
+  }, testInfo) => {
     await page.goto("/?range=24h");
     await page.waitForLoadState("networkidle").catch(() => {});
+    if (testInfo.project.name === "mobile-webkit") {
+      await page.getByTestId("filter-mobile-toggle").click();
+    }
 
     // Trigger currently shows Last 24h.
     const trigger = page.getByTestId("range-trigger");
@@ -113,9 +116,12 @@ test.describe("shell — custom range timezone", () => {
 
   test("stores custom datetime-local values as UTC instants from local time", async ({
     page,
-  }) => {
+  }, testInfo) => {
     await page.goto("/?range=7d");
     await page.waitForLoadState("networkidle").catch(() => {});
+    if (testInfo.project.name === "mobile-webkit") {
+      await page.getByTestId("filter-mobile-toggle").click();
+    }
     await expect(page.getByLabel("Select timezone")).toContainText(
       "Local (Asia/Bangkok)",
       { timeout: 10_000 },
@@ -142,9 +148,12 @@ test.describe("shell — custom range timezone", () => {
 });
 
 test.describe("shell — filter chips", () => {
-  test("model chip appears and clears", async ({ page }) => {
+  test("model chip appears and clears", async ({ page }, testInfo) => {
     await page.goto("/");
     await page.waitForLoadState("networkidle").catch(() => {});
+    if (testInfo.project.name === "mobile-webkit") {
+      await page.getByTestId("filter-mobile-toggle").click();
+    }
 
     const modelInput = page.getByLabel("model filter", { exact: true });
     await modelInput.fill("gpt-4o");
@@ -153,7 +162,15 @@ test.describe("shell — filter chips", () => {
     await expect(chip).toBeVisible({ timeout: 5_000 });
     await expect(chip).toContainText("model: gpt-4o");
 
-    await chip.getByRole("button", { name: /Clear/i }).click();
+    // Let the model-input debounce settle before clearing the chip; otherwise
+    // the pending draft update can race and re-add the filter immediately.
+    await page.waitForTimeout(350);
+    const clear = chip.getByRole("button", { name: /Clear/i });
+    if (testInfo.project.name === "mobile-webkit") {
+      await clear.click({ force: true });
+    } else {
+      await clear.click();
+    }
     await expect(chip).toBeHidden({ timeout: 5_000 });
   });
 });
