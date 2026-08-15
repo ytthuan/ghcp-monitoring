@@ -1,4 +1,8 @@
-import { buildProjectionWhere, normalizeModelExpr } from "../filters";
+import {
+  buildProjectionWhere,
+  resolvedRequestModelExpr,
+  resolvedResponseModelExpr,
+} from "../filters";
 import {
   CHAT_SPAN_SQL,
   DASHBOARD_SPANS_TABLE,
@@ -18,7 +22,7 @@ export async function listSessions(filters: Filters): Promise<SessionRow[]> {
       toUInt64(count()) AS calls,
       toUInt64(sum(input_tokens))  AS input,
       toUInt64(sum(output_tokens)) AS output,
-      groupUniqArray(${normalizeModelExpr("response_model")}) AS models
+      groupUniqArray(${resolvedResponseModelExpr()}) AS models
     FROM ${DASHBOARD_SPANS_TABLE}
     ${where}
       ${where ? "AND" : "WHERE"} ${CHAT_SPAN_SQL}
@@ -43,7 +47,7 @@ export async function listSessions(filters: Filters): Promise<SessionRow[]> {
     calls: Number(r.calls ?? 0),
     input: Number(r.input ?? 0),
     output: Number(r.output ?? 0),
-    models: (r.models ?? []).filter((m) => m && m !== ""),
+    models: (r.models ?? []).filter((m) => m && m !== "" && m !== "unknown"),
   }));
 }
 
@@ -69,8 +73,8 @@ export async function getSession(
       span_id,
       -- Trailing Z marks the timestamp as UTC so JS new Date() parses it correctly
       formatDateTime(timestamp, '%Y-%m-%dT%H:%i:%SZ') AS timestamp,
-      ${normalizeModelExpr("coalesce(nullIf(request_model, ''), 'unknown')")}  AS request_model,
-      ${normalizeModelExpr("coalesce(nullIf(response_model, ''), 'unknown')")} AS response_model,
+      ${resolvedRequestModelExpr()}  AS request_model,
+      ${resolvedResponseModelExpr()} AS response_model,
       input_tokens  AS input,
       output_tokens AS output,
       duration_ns / 1000000 AS duration_ms,

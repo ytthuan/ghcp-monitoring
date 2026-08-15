@@ -1,4 +1,4 @@
-import { buildProjectionWhere, normalizeModelExpr } from "../filters";
+import { buildProjectionWhere, resolvedModelExpr } from "../filters";
 import {
   CHAT_SPAN_SQL,
   DASHBOARD_SPANS_TABLE,
@@ -18,7 +18,7 @@ export async function getCacheByModel(filters: Filters): Promise<CacheRow[]> {
   const { where, params } = buildProjectionWhere(filters);
   const sql = `
     SELECT
-      ${normalizeModelExpr("coalesce(nullIf(response_model, ''), 'unknown')")} AS model,
+      ${resolvedModelExpr()} AS model,
       toUInt64(sum(input_tokens)) AS input,
       toUInt64(sum(cache_read_tokens))   AS cache_read,
       toUInt64(sum(cache_create_tokens)) AS cache_create
@@ -26,6 +26,7 @@ export async function getCacheByModel(filters: Filters): Promise<CacheRow[]> {
     ${where}
       ${where ? "AND" : "WHERE"} ${CHAT_SPAN_SQL}
     GROUP BY model
+    HAVING model != 'unknown'
     ORDER BY input DESC
     LIMIT 50
   `;

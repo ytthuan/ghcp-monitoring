@@ -1,7 +1,7 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 import { useQuery } from "@tanstack/react-query";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, memo, type ReactNode } from "react";
 import { z } from "zod";
 import {
   ArrowUpRight,
@@ -191,6 +191,18 @@ function OverviewPage() {
   });
   const revealActive = useRevealActive();
 
+  // Hoisted above the early returns so the hook order stays stable. A stable
+  // identity here is what lets the memoized <PrimaryTimelineCard /> skip
+  // re-rendering its recharts tree when only freshness settles.
+  const overview = q.data;
+  const tokenCostSeries = useMemo(
+    () =>
+      overview
+        ? buildTokenCostSeries(overview.trend, overview.insights.costTrend)
+        : [],
+    [overview],
+  );
+
   if (q.isLoading) return <OverviewSkeleton />;
   if (q.error) throw q.error;
   const o = q.data!;
@@ -238,7 +250,6 @@ function OverviewPage() {
         hour12: false,
       })
     : "—";
-  const tokenCostSeries = buildTokenCostSeries(o.trend, o.insights.costTrend);
 
   return (
     <div className="space-y-6">
@@ -325,7 +336,7 @@ function tokenMixValue(insights: OverviewInsights, name: string): number {
   return insights.tokenMix.find((row) => row.name === name)?.value ?? 0;
 }
 
-function MiniMetricRow({
+const MiniMetricRow = memo(function MiniMetricRow({
   totals,
   insights,
 }: {
@@ -373,7 +384,7 @@ function MiniMetricRow({
       />
     </div>
   );
-}
+});
 
 function MiniMetric({
   label,
@@ -416,7 +427,7 @@ function buildTokenCostSeries(
   }));
 }
 
-function PrimaryTimelineCard({
+const PrimaryTimelineCard = memo(function PrimaryTimelineCard({
   data,
   tz,
   totalAiu,
@@ -459,8 +470,10 @@ function PrimaryTimelineCard({
       </CardContent>
     </Card>
   );
-}
+});
 
+// Deliberately not memoized: `items` comes from deriveActionItems(), which
+// builds a fresh array on every render, so React.memo would never hit.
 function ActionQueueCard({ items }: { items: ActionItem[] }) {
   const open = items.filter(
     (i) => i.severity === "critical" || i.severity === "warning",
@@ -630,7 +643,7 @@ function InsightCard({
 // Section 1 — Headline KPIs
 // --------------------------------------------------------------------------
 
-function Section1({
+const Section1 = memo(function Section1({
   totals,
 }: {
   totals: OverviewData["totals"];
@@ -774,13 +787,13 @@ function Section1({
       </Card>
     </div>
   );
-}
+});
 
 // --------------------------------------------------------------------------
 // Section 3 — Top models / Cache / Latency
 // --------------------------------------------------------------------------
 
-function Section3({
+const Section3 = memo(function Section3({
   byModel,
   cache,
   latency,
@@ -796,7 +809,7 @@ function Section3({
       <LatencyCard latency={latency} />
     </div>
   );
-}
+});
 
 function TopModelsCard({ byModel }: { byModel: OverviewData["byModel"] }) {
   return (
@@ -956,7 +969,7 @@ function LatencyCard({ latency }: { latency: OverviewData["latency"] }) {
 // Section 4 — Tools / Finish / Sessions
 // --------------------------------------------------------------------------
 
-function Section4({
+const Section4 = memo(function Section4({
   tools,
   finish,
   sessions,
@@ -972,7 +985,7 @@ function Section4({
       <SessionsCard sessions={sessions} />
     </div>
   );
-}
+});
 
 function ToolsCard({ tools }: { tools: OverviewData["tools"] }) {
   return (
@@ -1101,7 +1114,7 @@ function SessionsCard({ sessions }: { sessions: OverviewData["sessions"] }) {
 // Deep insight cockpit sections
 // --------------------------------------------------------------------------
 
-function TokenCostCockpit({
+const TokenCostCockpit = memo(function TokenCostCockpit({
   insights,
   tz,
 }: {
@@ -1199,9 +1212,9 @@ function TokenCostCockpit({
       </div>
     </section>
   );
-}
+});
 
-function ModelEconomicsCockpit({
+const ModelEconomicsCockpit = memo(function ModelEconomicsCockpit({
   insights,
 }: {
   insights: OverviewData["insights"];
@@ -1282,7 +1295,7 @@ function ModelEconomicsCockpit({
       <CostDecompositionCard rows={insights.modelEconomics.slice(0, 8)} />
     </section>
   );
-}
+});
 
 function CostDecompositionCard({
   rows,
@@ -1325,7 +1338,7 @@ function CostDecompositionCard({
   );
 }
 
-function CachePerformanceCockpit({
+const CachePerformanceCockpit = memo(function CachePerformanceCockpit({
   insights,
 }: {
   insights: OverviewData["insights"];
@@ -1435,9 +1448,9 @@ function CachePerformanceCockpit({
       </div>
     </section>
   );
-}
+});
 
-function ToolsAgentsCockpit({
+const ToolsAgentsCockpit = memo(function ToolsAgentsCockpit({
   insights,
   tz,
 }: {
@@ -1566,9 +1579,9 @@ function ToolsAgentsCockpit({
       </InsightCard>
     </section>
   );
-}
+});
 
-function WorkloadShapeCockpit({
+const WorkloadShapeCockpit = memo(function WorkloadShapeCockpit({
   insights,
   tz,
 }: {
@@ -1643,7 +1656,7 @@ function WorkloadShapeCockpit({
       </InsightCard>
     </section>
   );
-}
+});
 
 function SectionHeading({
   id,

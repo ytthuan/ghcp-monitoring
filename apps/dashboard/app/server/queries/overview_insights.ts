@@ -1,4 +1,12 @@
-import { buildProjectionWhere, normalizeModelExpr } from "../filters";
+import {
+  buildProjectionWhere,
+  invokeAgentParentJoin,
+  isDisplayableAgentSql,
+  resolvedAgentNameFromParentExpr,
+  resolvedModelExpr,
+  resolvedRequestModelExpr,
+  resolvedResponseModelExpr,
+} from "../filters";
 import {
   additiveTokenTotal,
   cacheHitRatio,
@@ -429,14 +437,14 @@ export async function getOverviewInsights(args: {
   const queryParams = { ...params, tz };
   const bucket = bucketExprTz(args.filters.granularity);
   const whereAnd = where ? "AND" : "WHERE";
-  const modelExpr = `${normalizeModelExpr("coalesce(nullIf(response_model, ''), nullIf(request_model, ''), 'unknown')")}`;
+  const modelExpr = resolvedModelExpr();
 
   const modelBucketsSql = `
     SELECT
       formatDateTime(${bucket}, '%Y-%m-%dT%H:%i:%SZ') AS bucket,
       ${modelExpr} AS model,
-      ${normalizeModelExpr("coalesce(nullIf(request_model, ''), 'unknown')")} AS request_model,
-      ${normalizeModelExpr("coalesce(nullIf(response_model, ''), 'unknown')")} AS response_model,
+      ${resolvedRequestModelExpr()} AS request_model,
+      ${resolvedResponseModelExpr()} AS response_model,
       toUInt64(sum(input_tokens)) AS input,
       toUInt64(sum(output_tokens)) AS output,
       toUInt64(sum(cache_read_tokens)) AS cache_read,
@@ -448,6 +456,7 @@ export async function getOverviewInsights(args: {
     ${where}
       ${whereAnd} ${CHAT_SPAN_SQL}
     GROUP BY bucket, model, request_model, response_model
+    HAVING model != 'unknown'
     ORDER BY bucket ASC, input + output + cache_create DESC
     -- Must exceed (buckets × distinct model combos) or the AI Units trend and
     -- model economics silently truncate LATER buckets (e.g. a 30d/1h view would
@@ -463,20 +472,23 @@ export async function getOverviewInsights(args: {
     ${where}
       ${whereAnd} ${CHAT_SPAN_SQL}
     GROUP BY model
+    HAVING model != 'unknown'
     ORDER BY count() DESC
     LIMIT 25
   `;
 
   const agentSql = `
     SELECT
-      coalesce(nullIf(agent_name, ''), 'unknown') AS agent_name,
+      ${resolvedAgentNameFromParentExpr()} AS resolved_agent,
       toUInt64(count()) AS calls,
       toUInt64(sum(input_tokens)) AS input,
       toUInt64(sum(output_tokens)) AS output
     FROM ${DASHBOARD_SPANS_TABLE}
+    ${invokeAgentParentJoin(DASHBOARD_SPANS_TABLE)}
     ${where}
-      ${whereAnd} (${CHAT_SPAN_SQL} OR startsWith(span_name, 'invoke_agent'))
-    GROUP BY agent_name
+      ${whereAnd} ${CHAT_SPAN_SQL}
+    GROUP BY resolved_agent
+    HAVING ${isDisplayableAgentSql("resolved_agent")}
     ORDER BY input + output DESC
     LIMIT 8
   `;
@@ -753,13 +765,15 @@ export async function getOverviewInsights(args: {
     cacheRatioTrend,
     modelEconomics: model.rows,
     modelAiuShare: model.aiuShare,
-    agentShare: agentRows.map((row) => ({
-      agent_name: String(row.agent_name ?? "unknown"),
-      calls: num(row.calls),
-      input: num(row.input),
-      output: num(row.output),
-      tokens: num(row.input) + num(row.output),
-    })),
+    agentShare: agentRows
+      .filter((row) => String(row.resolved_agent ?? row.agent_name ?? "") !== "")
+      .map((row) => ({
+        agent_name: String(row.resolved_agent ?? row.agent_name),
+        calls: num(row.calls),
+        input: num(row.input),
+        output: num(row.output),
+        tokens: num(row.input) + num(row.output),
+      })),
     tools: toolRows.map((row) => ({
       tool_name: String(row.tool_name ?? "unknown"),
       count: num(row.count),

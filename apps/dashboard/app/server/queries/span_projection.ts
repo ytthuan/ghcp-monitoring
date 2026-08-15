@@ -10,6 +10,11 @@ export const TOOL_SPAN_SQL =
   "(tool_name != '' OR startsWith(span_name, 'execute_tool '))";
 
 let ready = false;
+// Tracks whether the one-time schema-migration probes have run. Kept separate
+// from `ready` because when `otel_traces` does not exist yet we must keep
+// re-probing for it (so the materialized view gets created once telemetry
+// starts arriving) WITHOUT re-running the migration checks on every query.
+let migrationChecked = false;
 let ensureInFlight: Promise<void> | null = null;
 
 function retentionDays(): number {
@@ -58,7 +63,11 @@ function projectionSelect(where = ""): string {
       toUInt64OrZero(SpanAttributes['gen_ai.usage.cache_creation.input_tokens']) AS cache_create_tokens,
       toUInt64OrZero(SpanAttributes['gen_ai.usage.reasoning.output_tokens']) AS reasoning_output_tokens,
       SpanAttributes['gen_ai.response.finish_reasons'] AS finish_reasons,
-      SpanAttributes['gen_ai.agent.name'] AS agent_name,
+      coalesce(
+        nullIf(SpanAttributes['gen_ai.agent.name'], ''),
+        nullIf(replaceRegexpOne(SpanName, '^invoke_agent ', ''), SpanName),
+        ''
+      ) AS agent_name,
       SpanAttributes['copilot_chat.chat_session_id'] AS session_id,
       coalesce(
         nullIf(SpanAttributes['gen_ai.tool.name'], ''),
@@ -153,23 +162,42 @@ async function createProjectionView(): Promise<void> {
 }
 
 async function backfillProjection(): Promise<void> {
+  const days = retentionDays();
+  // Compare row counts INSIDE the projection's retention window, not absolute
+  // totals. The projection TTLs at RETENTION_DAYS while the collector's
+  // otel_traces TTL is configured independently (config/otelcol-copilot.yaml).
+  // Whenever the raw table retains more history than the projection, an
+  // absolute `projected_rows >= source_rows` comparison can never be satisfied,
+  // and every cold start re-runs the full chunked backfill — hundreds of
+  // sequential anti-joined INSERTs that insert nothing while blocking the first
+  // page load behind bootstrap().
   const counts = await query<{
     source_rows: string | number;
     projected_rows: string | number;
     min_ts: string;
     max_ts: string;
-  }>(`
+  }>(
+    `
     SELECT
-      (SELECT count() FROM ${RAW_TRACES_TABLE}) AS source_rows,
-      (SELECT count() FROM ${DASHBOARD_SPANS_TABLE}) AS projected_rows,
-      toString((SELECT min(Timestamp) FROM ${RAW_TRACES_TABLE})) AS min_ts,
-      toString((SELECT max(Timestamp) FROM ${RAW_TRACES_TABLE})) AS max_ts
-  `);
+      (SELECT count() FROM ${RAW_TRACES_TABLE}
+        WHERE Timestamp >= now() - INTERVAL {days:UInt32} DAY) AS source_rows,
+      (SELECT count() FROM ${DASHBOARD_SPANS_TABLE}
+        WHERE timestamp >= now() - INTERVAL {days:UInt32} DAY) AS projected_rows,
+      toString((SELECT max(Timestamp) FROM ${RAW_TRACES_TABLE})) AS max_ts,
+      toString(greatest(
+        (SELECT min(Timestamp) FROM ${RAW_TRACES_TABLE}),
+        toDateTime64(now() - INTERVAL {days:UInt32} DAY, 9, 'UTC')
+      )) AS min_ts
+  `,
+    { days },
+  );
   const meta = counts[0];
   if (!meta || Number(meta.projected_rows ?? 0) >= Number(meta.source_rows ?? 0)) {
     return;
   }
 
+  // Backfilling rows older than the projection's TTL is pointless — they would
+  // be dropped on the next merge — so the cursor starts at the retention edge.
   const minIso = chDateToIso(meta.min_ts);
   const maxIso = chDateToIso(meta.max_ts);
   if (!minIso || !maxIso) return;
@@ -215,15 +243,29 @@ export async function ensureSpanProjection(): Promise<void> {
     // columns for every historical row losslessly — pre-wiring rows simply get
     // empty developer/machine (correct, they were never attributed). Dropping
     // the MV and table together avoids a stale MV definition.
-    if (
-      (await tableExists(DASHBOARD_SPANS_TABLE)) &&
-      (!(await columnExists(DASHBOARD_SPANS_TABLE, "copilot_cost")) ||
-        !(await columnExists(DASHBOARD_SPANS_TABLE, "copilot_nano_aiu")) ||
-        !(await columnExists(DASHBOARD_SPANS_TABLE, "developer")))
-    ) {
-      await command(`DROP VIEW IF EXISTS ${DASHBOARD_SPANS_MV}`);
-      await command(`DROP TABLE IF EXISTS ${DASHBOARD_SPANS_TABLE}`);
+    //
+    // These probes only ever change the answer once per process, so they run a
+    // single time. Before this guard, a stack whose otel_traces table did not
+    // exist yet never latched `ready` and therefore re-ran all four probes on
+    // every single query — roughly 85 extra round trips per overview page load,
+    // on the documented first-run path.
+    if (!migrationChecked) {
+      if (
+        (await tableExists(DASHBOARD_SPANS_TABLE)) &&
+        (!(await columnExists(DASHBOARD_SPANS_TABLE, "copilot_cost")) ||
+          !(await columnExists(DASHBOARD_SPANS_TABLE, "copilot_nano_aiu")) ||
+          !(await columnExists(DASHBOARD_SPANS_TABLE, "developer")))
+      ) {
+        await command(`DROP VIEW IF EXISTS ${DASHBOARD_SPANS_MV}`);
+        await command(`DROP TABLE IF EXISTS ${DASHBOARD_SPANS_TABLE}`);
+      }
+      migrationChecked = true;
     }
+    // Deliberately NOT behind the guard: it is a single idempotent statement,
+    // and re-issuing it is what lets a dashboard survive its ClickHouse
+    // database being wiped out from under it. Skipping it would leave
+    // createProjectionView() below pointing a materialized view at a table that
+    // no longer exists once telemetry resumes.
     await createProjectionTable();
     if (!(await tableExists(RAW_TRACES_TABLE))) return;
     await createProjectionView();

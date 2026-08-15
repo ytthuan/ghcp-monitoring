@@ -1,4 +1,4 @@
-import { buildProjectionWhere, normalizeModelExpr } from "../filters";
+import { buildProjectionWhere, resolvedModelExpr } from "../filters";
 import {
   CHAT_SPAN_SQL,
   DASHBOARD_SPANS_TABLE,
@@ -15,7 +15,7 @@ export async function getLatencyByModel(filters: Filters): Promise<LatencyRow[]>
   const { where, params } = buildProjectionWhere(filters);
   const sql = `
     SELECT
-      ${normalizeModelExpr("coalesce(nullIf(response_model, ''), 'unknown')")} AS model,
+      ${resolvedModelExpr()} AS model,
       quantile(0.5)(duration_ns / 1000000)  AS p50_ms,
       quantile(0.9)(duration_ns / 1000000)  AS p90_ms,
       quantile(0.99)(duration_ns / 1000000) AS p99_ms,
@@ -24,6 +24,7 @@ export async function getLatencyByModel(filters: Filters): Promise<LatencyRow[]>
     ${where}
       ${where ? "AND" : "WHERE"} ${CHAT_SPAN_SQL}
     GROUP BY model
+    HAVING model != 'unknown'
     ORDER BY count DESC
     LIMIT 25
   `;

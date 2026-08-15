@@ -1,4 +1,4 @@
-import { buildProjectionWhere, normalizeModelExpr } from "../filters";
+import { buildProjectionWhere, resolvedModelExpr } from "../filters";
 import type { Filters, LatencyRow } from "../../lib/types";
 import {
   CHAT_SPAN_SQL,
@@ -30,9 +30,7 @@ interface TtftRow {
 export async function getTtftByModel(filters: Filters): Promise<LatencyRow[]> {
   const { where, params } = buildProjectionWhere(filters);
   const whereAnd = where ? "AND" : "WHERE";
-  const modelExpr = normalizeModelExpr(
-    "coalesce(nullIf(response_model, ''), nullIf(request_model, ''), 'unknown')",
-  );
+  const modelExpr = resolvedModelExpr();
   const sql = `
     SELECT
       ${modelExpr}             AS model,
@@ -45,6 +43,7 @@ export async function getTtftByModel(filters: Filters): Promise<LatencyRow[]> {
       ${whereAnd} ${CHAT_SPAN_SQL}
       AND ttft_ms IS NOT NULL
     GROUP BY model
+    HAVING model != 'unknown'
     ORDER BY count DESC
     LIMIT 25
   `;

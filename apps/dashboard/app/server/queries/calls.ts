@@ -1,5 +1,11 @@
 import { query } from "../clickhouse";
-import { buildProjectionWhere, normalizeModelExpr } from "../filters";
+import {
+  buildProjectionWhere,
+  invokeAgentParentJoin,
+  resolvedAgentNameFromParentExpr,
+  resolvedRequestModelExpr,
+  resolvedResponseModelExpr,
+} from "../filters";
 import {
   CHAT_SPAN_SQL,
   DASHBOARD_SPANS_TABLE,
@@ -60,13 +66,7 @@ export async function getCalls(args: CallsArgs): Promise<CallsPage> {
   const limit = Math.min(Math.max(args.pageSize, 1), 200);
   const offset = Math.max(args.pageIndex, 0) * limit;
 
-  const baseFrom = `FROM ${DASHBOARD_SPANS_TABLE} ${where} ${where ? "AND" : "WHERE"} ${CHAT_SPAN_SQL}`;
-
-  const countRows = await queryDashboardSpans<{ c: string | number }>(
-    `SELECT count() AS c ${baseFrom}`,
-    params,
-  );
-  const total = Number(countRows[0]?.c ?? 0);
+  const baseFrom = `FROM ${DASHBOARD_SPANS_TABLE} ${invokeAgentParentJoin(DASHBOARD_SPANS_TABLE)} ${where} ${where ? "AND" : "WHERE"} ${CHAT_SPAN_SQL}`;
 
   const sql = `
     SELECT
@@ -75,15 +75,15 @@ export async function getCalls(args: CallsArgs): Promise<CallsPage> {
       -- Trailing Z marks the timestamp as UTC so JS new Date() parses it correctly.
       -- Keep the output alias distinct from the raw timestamp column so ClickHouse does not substitute the SELECT alias into the WHERE clause.
       formatDateTime(timestamp, '%Y-%m-%dT%H:%i:%SZ') AS call_timestamp,
-      ${normalizeModelExpr("coalesce(nullIf(request_model, ''), 'unknown')")}  AS request_model,
-      ${normalizeModelExpr("coalesce(nullIf(response_model, ''), 'unknown')")} AS response_model,
+      ${resolvedRequestModelExpr()}  AS request_model,
+      ${resolvedResponseModelExpr()} AS response_model,
       input_tokens  AS input,
       output_tokens AS output,
       cache_read_tokens   AS cache_read,
       cache_create_tokens AS cache_create,
       duration_ns / 1000000 AS duration_ms,
       coalesce(finish_reasons, '') AS finish_reasons,
-      coalesce(agent_name, '')     AS agent_name,
+      ${resolvedAgentNameFromParentExpr()} AS agent_name,
       coalesce(session_id, '')     AS conversation_id,
       copilot_cost                 AS copilot_cost,
       copilot_nano_aiu             AS nano_aiu
@@ -91,11 +91,22 @@ export async function getCalls(args: CallsArgs): Promise<CallsPage> {
     ORDER BY ${sortCol} ${dir}
     LIMIT {limit:UInt32} OFFSET {offset:UInt32}
   `;
-  const rows = await queryDashboardSpans<CallProjectionRow>(sql, {
-    ...params,
-    limit,
-    offset,
-  });
+
+  // The count and the page are independent; issuing them together removes a
+  // serialized ClickHouse round trip from every page-change and sort click.
+  // Keep the count first — callers (and the unit test) rely on that order.
+  const [countRows, rows] = await Promise.all([
+    queryDashboardSpans<{ c: string | number }>(
+      `SELECT count() AS c ${baseFrom}`,
+      params,
+    ),
+    queryDashboardSpans<CallProjectionRow>(sql, {
+      ...params,
+      limit,
+      offset,
+    }),
+  ]);
+  const total = Number(countRows[0]?.c ?? 0);
   return {
     total,
     rows: rows.map((r) => ({

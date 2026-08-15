@@ -46,6 +46,11 @@ test.describe("heatmap polish", () => {
     const firstTitle = await cells.first().getAttribute("title");
     expect(firstTitle, "cell title attribute").toBeTruthy();
     expect(firstTitle!).toMatch(/\d{1,3}(,\d{3})+/);
+
+    await expect(page.getByTestId("heatmap-legend")).toBeVisible();
+    await expect(page.getByTestId("heatmap-legend")).toContainText(
+      /Color = total tokens/i,
+    );
   });
 
   test("clicking a cell opens a popover with exact breakdown and a /calls drilldown", async ({
@@ -76,8 +81,22 @@ test.describe("heatmap polish", () => {
     const href = await link.getAttribute("href");
     expect(href, "drilldown href").toBeTruthy();
     expect(href!).toContain("/calls");
-    // Either a precise from/to window OR a range fallback must be present.
-    expect(href!).toMatch(/(from=.+&.*to=|range=)/);
+    // The drilldown MUST carry a precise hour window. A `range=custom` href with
+    // no from/to is silently treated as the 24h default by server/filters.ts, so
+    // asserting on `range=` alone would let a broken drilldown pass.
+    const drill = new URL(href!, "http://localhost");
+    expect(drill.searchParams.get("range"), "drilldown range").toBe("custom");
+    const from = drill.searchParams.get("from");
+    const to = drill.searchParams.get("to");
+    expect(from, "drilldown from").toBeTruthy();
+    expect(to, "drilldown to").toBeTruthy();
+    // Exactly one hour wide, and not in the future.
+    const fromMs = Date.parse(from!);
+    const toMs = Date.parse(to!);
+    expect(Number.isNaN(fromMs), "drilldown from parses").toBe(false);
+    expect(Number.isNaN(toMs), "drilldown to parses").toBe(false);
+    expect(toMs - fromMs, "drilldown window width").toBe(3_600_000);
+    expect(fromMs).toBeLessThanOrEqual(Date.now());
 
     // Clicking it navigates to /calls.
     await Promise.all([
